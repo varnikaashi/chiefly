@@ -36,10 +36,10 @@ from core.settings import get_settings
 from db.models import AuditLog, Customer, Order, Refund, Staff
 from db.session import get_engine, get_sessionmaker, run
 
-# Rule R8: refunds up to this amount are automatic; above it needs staff approval.
-AUTO_REFUND_LIMIT_INR = 5_000
-# Rule R7: refunds allowed up to this many days after delivery.
-REFUND_WINDOW_DAYS = 30
+# The rule limits come from settings (defaults: Rs 5,000 and 30 days, as in the spec).
+# The hand-picked edge cases below are built around those default values.
+AUTO_REFUND_LIMIT_INR = get_settings().auto_refund_limit_inr  # rule R8
+REFUND_WINDOW_DAYS = get_settings().refund_window_days  # rule R7
 
 # --- Customers ------------------------------------------------------------------
 # (name, email, phone, address). All emails use example.com, a domain reserved
