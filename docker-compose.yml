@@ -1,0 +1,30 @@
+# ShopAssist services. Milestone 1 runs only the database; the app, the three
+# MCP servers and Langfuse are added in the milestones that build them.
+#
+# Values like ${POSTGRES_USER} come from the .env file next to this one.
+
+services:
+  db:
+    # Postgres 16 with the pgvector extension already installed.
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # 127.0.0.1 only: reachable from this computer, not from the network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Scripts here run once, the first time the database is created.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  db-data:
