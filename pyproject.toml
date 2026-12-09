@@ -1,0 +1,45 @@
+[project]
+name = "shopassist"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Varnika", email = "varnikaashi@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.166.0",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "mcp>=2.3.0",
+    "opentelemetry-exporter-otlp>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.10",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
+    "sqlalchemy>=2.1.10",
+    "sse-starlette>=3.7.1",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+shopassist = "shopassist:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "locust>=2.48.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261206",
+]
