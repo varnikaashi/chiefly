@@ -2393,7 +2393,7 @@ wheels = [
 [[package]]
 name = "shopassist"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
     { name = "argon2-cffi" },
@@ -2409,7 +2409,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "python-multipart" },
     { name = "pyyaml" },
-    { name = "sqlalchemy" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "sse-starlette" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -2440,7 +2440,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "python-multipart", specifier = ">=0.0.34" },
     { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "sqlalchemy", specifier = ">=2.1.10" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.10" },
     { name = "sse-starlette", specifier = ">=3.7.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
@@ -2537,6 +2537,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/9d/5866c82d67677126c3d541878f58ee21151ee01bd99585580a6adb400037/sqlalchemy-2.1.10-cp315-cp315t-win_amd64.whl", hash = "sha256:e8d45e7c12e66b4c17e3d34b70ff4c9ef3531c23030d3217f01f21e0bdf673c3", size = 2526949, upload-time = "2026-12-04T22:42:17.798Z" },
     { url = "https://files.pythonhosted.org/packages/39/9d/cddccf6c6c9118d0307ab43feacef8aad9160a5a76b3e893eaff787cffbe/sqlalchemy-2.1.10-cp315-cp315t-win_arm64.whl", hash = "sha256:1be67991475d13a06bb05aa3a4405416a691381d44e5fdfe8dd5f611ba40925d", size = 2448556, upload-time = "2026-12-04T23:16:17.942Z" },
     { url = "https://files.pythonhosted.org/packages/1d/b2/f7d6a749946b0e032f322f2fa8088084717b5a1aa75432bd9496f2f58518/sqlalchemy-2.1.10-py3-none-any.whl", hash = "sha256:36e0fa81c6913ea27d3d7785a9ee93e3d136563cb70b24b87286de3cd37cf12c", size = 2077325, upload-time = "2026-12-04T22:30:00.48Z" },
+]
+
+[package.optional-dependencies]
+asyncio = [
+    { name = "greenlet" },
 ]
 
 [[package]]
