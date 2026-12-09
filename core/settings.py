@@ -32,6 +32,18 @@ class Settings(BaseSettings):
     # If unset, the seed script generates one and prints it once.
     seed_staff_password: SecretStr | None = None
 
+    # --- Business rules enforced by the MCP servers (defaults are the spec's values) ---
+    # R7: refunds allowed up to this many days after delivery (30 = still allowed on day 30).
+    refund_window_days: int = 30
+    # R8: refunds up to and including this amount are automatic; above it needs staff approval.
+    auto_refund_limit_inr: int = 5_000
+
+    # --- MCP servers: where each one listens ---
+    mcp_host: str = "127.0.0.1"
+    orders_mcp_port: int = 8001
+    policies_mcp_port: int = 8002
+    support_mcp_port: int = 8003
+
 
 @lru_cache
 def get_settings() -> Settings:

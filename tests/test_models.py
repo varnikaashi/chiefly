@@ -146,9 +146,10 @@ async def test_timestamps_keep_their_timezone(db: AsyncSession) -> None:
 
 
 async def test_audit_log_accepts_new_entries(db: AsyncSession) -> None:
-    db.add(AuditLog(actor="agent", action="refund_issued", order_id="ORD-1001", amount_inr=2_300))
+    db.add(AuditLog(actor="agent", action="refund_issued", order_id="ORD-7777", amount_inr=2_300))
     await db.flush()
-    count = await db.scalar(text("SELECT count(*) FROM audit_log"))
+    # Other tests may have committed audit rows (they can never be deleted), so filter.
+    count = await db.scalar(text("SELECT count(*) FROM audit_log WHERE order_id = 'ORD-7777'"))
     assert count == 1
 
 
