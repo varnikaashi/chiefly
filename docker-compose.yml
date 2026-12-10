@@ -1,5 +1,5 @@
-# ShopAssist services. Milestone 1 runs only the database; the app, the three
-# MCP servers and Langfuse are added in the milestones that build them.
+# Chiefly services. For now only the database runs here; the app, the bot, the five
+# MCP servers and Langfuse move into Docker Compose at Milestone 12.
 #
 # Values like ${POSTGRES_USER} come from the .env file next to this one.
 

@@ -1,15 +1,15 @@
-"""Environment settings shared by all services.
+"""Environment settings shared by all Chiefly services.
 
 Values come from environment variables, or from a `.env` file in the repo root
 during development (see `.env.example`). Nothing secret is written in code.
-Agent behaviour (model, prompt, limits) lives in configs/*.yaml instead; this
-file is only for deployment settings such as database URLs.
+Agent behaviour (models, prompt version, limits) will live in configs/agent.yaml
+instead; this file is only for deployment settings such as database URLs.
 """
 
 from datetime import date
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,31 +18,27 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # SQLAlchemy URL, e.g. postgresql+psycopg://user:password@localhost:5432/shopassist
+    # SQLAlchemy URL, e.g. postgresql+psycopg://user:password@localhost:5432/chiefly
     database_url: str
 
     # Separate database used only by pytest. Tests wipe it, so it must never be
     # the same as database_url.
     test_database_url: str | None = None
 
-    # Development only: pretend "today" is this date so order ages never drift.
+    # Development only: pretend "today" is this date so seeded email ages never drift.
     fixed_today: date | None = None
 
-    # Development only: password given to the two seeded staff accounts.
-    # If unset, the seed script generates one and prints it once.
-    seed_staff_password: SecretStr | None = None
+    # Which mailbox, calendar and task list Chiefly talks to: "fake" uses the
+    # fake_* tables in Postgres; "google" (from Milestone 6) uses the real APIs.
+    provider_mode: Literal["fake", "google"] = "fake"
 
-    # --- Business rules enforced by the MCP servers (defaults are the spec's values) ---
-    # R7: refunds allowed up to this many days after delivery (30 = still allowed on day 30).
-    refund_window_days: int = 30
-    # R8: refunds up to and including this amount are automatic; above it needs staff approval.
-    auto_refund_limit_inr: int = 5_000
-
-    # --- MCP servers: where each one listens ---
+    # --- MCP servers: where each one listens (private; never exposed publicly) ---
     mcp_host: str = "127.0.0.1"
-    orders_mcp_port: int = 8001
-    policies_mcp_port: int = 8002
-    support_mcp_port: int = 8003
+    mail_mcp_port: int = 8001
+    calendar_mcp_port: int = 8002
+    tasks_mcp_port: int = 8003
+    people_mcp_port: int = 8004
+    social_mcp_port: int = 8005
 
 
 @lru_cache

@@ -1,36 +1,50 @@
-"""SQLAlchemy table definitions for ShopAssist (docs/BUILD_PROMPT.md Section 7).
+"""SQLAlchemy table definitions for Chiefly (docs/BUILD_PROMPT.md Section 7).
 
 Conventions used in every table:
-- Money is whole rupees in integer columns ending in `_inr`.
+- Every table except `audit_log` and `job_runs` has an `owner_id`, so more
+  owners could be added later. Version 1 has exactly one owner.
 - Every timestamp is timezone-aware (`timestamptz` in Postgres).
-- Allowed values (statuses, roles, languages) are enforced with CHECK
-  constraints, so bad data is refused by the database itself, not only by
-  Python code.
+- Allowed values (statuses, kinds, labels) are enforced with CHECK constraints,
+  so bad data is refused by the database itself, not only by Python code.
+- Email addresses are stored lower-case, so one person is never two people.
+- "Owner-scoped" foreign keys include `owner_id` on both sides: an approval
+  can only point at a draft of the SAME owner, even if some code has a bug.
+
+The tables fall into three groups:
+1. Chiefly's own state (owners, contacts, drafts, approvals, memories, ...).
+2. Kept from ShopAssist: login_codes, sessions, conversations, messages, audit_log.
+3. The fake providers' state (fake_*): a pretend Gmail, Calendar and Tasks
+   used until Milestone 6 and later by AgentCI. Only integrations/fake_*.py
+   should touch these.
 
 The real schema is created by the Alembic migrations in db/migrations/; a test
 checks that these models and the migrations stay identical.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
-    Computed,
+    Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
     MetaData,
     String,
     Text,
+    Time,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Predictable constraint names make migrations readable and reviewable.
@@ -42,18 +56,25 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
-ORDER_STATUSES = ("processing", "shipped", "delivered", "cancelled")
-REFUND_STATUSES = ("completed", "pending_approval", "rejected")
-CONVERSATION_STATUSES = ("active", "waiting_approval", "closed")
+CONNECTION_PROVIDERS = ("google", "linkedin")
+CONNECTION_STATUSES = ("active", "expired", "revoked")
+TRIAGE_LABELS = ("needs_you", "fyi", "newsletter", "suspicious")
+DRAFT_KINDS = ("email", "event", "post")
+APPROVAL_STATUSES = (
+    "pending", "approved", "sending", "sent", "edited", "rejected", "expired", "failed",
+)  # fmt: skip
+FOLLOWUP_STATUSES = ("waiting", "replied", "cancelled")
+CONVERSATION_CHANNELS = ("telegram", "dashboard")
+CONVERSATION_STATUSES = ("active", "closed")
 CONVERSATION_LANGUAGES = ("en", "hi", "hinglish")
-MESSAGE_ROLES = ("customer", "agent", "tool")
-APPROVAL_STATUSES = ("pending", "approved", "rejected", "expired")
-TICKET_STATUSES = ("open", "closed")
-AUDIT_ACTORS = ("agent", "staff", "system")
-POLICY_LANGUAGES = ("en", "hi")
+MESSAGE_ROLES = ("owner", "agent", "tool")
+MEMORY_KINDS = ("preference", "fact", "style_example")
+JOB_NAMES = ("triage", "briefing", "followups", "approval_expiry", "connection_check")
+AUDIT_ACTORS = ("owner", "agent", "executor", "job", "system")
+TASK_STATUSES = ("needs_action", "completed")
 
-# Order IDs look like ORD-1001; the same pattern is used by the tools later.
-ORDER_ID_PATTERN = r"^ORD-[0-9]+$"
+# The most follow-up reminders per thread (rule R10), also enforced by a CHECK below.
+MAX_FOLLOWUP_REMINDERS = 2
 
 
 def one_of(column: str, values: tuple[str, ...]) -> str:
@@ -71,139 +92,76 @@ def timestamp(nullable: bool = False, default_now: bool = False) -> Mapped[Any]:
     )
 
 
+def owner_column() -> Mapped[int]:
+    """The owner_id column most tables start with (indexed: almost every query filters on it)."""
+    return mapped_column(ForeignKey("owners.id"), index=True)
+
+
+def address_list() -> Mapped[list[str]]:
+    """A list of email addresses (empty list, never NULL)."""
+    return mapped_column(ARRAY(String(254)), server_default="{}")
+
+
+def lowercase_check(column: str) -> CheckConstraint:
+    return CheckConstraint(f"{column} = lower({column})", name=f"{column}_lowercase")
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-class Customer(Base):
-    """Someone who can log in to the chat."""
+# =============================================================================
+# 1. Chiefly's own state
+# =============================================================================
 
-    __tablename__ = "customers"
+
+class Owner(Base):
+    """The person Chiefly works for. `paused` is the kill switch (rule R11)."""
+
+    __tablename__ = "owners"
     __table_args__ = (
-        # Emails are stored lower-case so "Priya@Example.com" and
-        # "priya@example.com" can never be two different customers.
-        CheckConstraint("email = lower(email)", name="email_lowercase"),
+        lowercase_check("email"),
+        CheckConstraint("working_hours_end > working_hours_start", name="working_hours_order"),
     )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     email: Mapped[str] = mapped_column(String(254), unique=True)
-    phone: Mapped[str] = mapped_column(String(20))
+    timezone: Mapped[str] = mapped_column(String(50), server_default="Asia/Kolkata")
+    # Filled in when the owner links Telegram; the bot answers only this chat.
+    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    paused: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    working_hours_start: Mapped[time] = mapped_column(Time, server_default="10:00")
+    working_hours_end: Mapped[time] = mapped_column(Time, server_default="18:00")
+    briefing_time: Mapped[time] = mapped_column(Time, server_default="08:00")
+    # Gmail labels Chiefly must never read (rule R12), e.g. {"Private"}.
+    private_labels: Mapped[list[str]] = mapped_column(ARRAY(String(100)), server_default="{}")
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 
-class Staff(Base):
-    """A store staff member who can use the admin dashboard."""
+class Connection(Base):
+    """A signed-in outside service. The refresh token is only ever stored encrypted."""
 
-    __tablename__ = "staff"
-    __table_args__ = (CheckConstraint("email = lower(email)", name="email_lowercase"),)
+    __tablename__ = "connections"
+    __table_args__ = (
+        CheckConstraint(one_of("provider", CONNECTION_PROVIDERS), name="provider_valid"),
+        CheckConstraint(one_of("status", CONNECTION_STATUSES), name="status_valid"),
+        UniqueConstraint("owner_id", "provider", name="uq_connections_owner_provider"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str] = mapped_column(String(254), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(200))  # argon2 hash, never the password
-    created_at: Mapped[datetime] = timestamp(default_now=True)
-
-
-class Order(Base):
-    """An order placed in the store."""
-
-    __tablename__ = "orders"
-    __table_args__ = (
-        CheckConstraint(f"id ~ '{ORDER_ID_PATTERN}'", name="id_format"),
-        CheckConstraint(one_of("status", ORDER_STATUSES), name="status_valid"),
-        CheckConstraint("total_inr > 0", name="total_positive"),
-        # Dates must agree with the status, so the refund and cancel rules can trust them.
-        CheckConstraint(
-            "status NOT IN ('shipped', 'delivered') OR shipped_at IS NOT NULL",
-            name="shipped_has_date",
-        ),
-        CheckConstraint(
-            "status <> 'delivered' OR delivered_at IS NOT NULL", name="delivered_has_date"
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(16), primary_key=True)
-    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
-    status: Mapped[str] = mapped_column(String(20))
-    total_inr: Mapped[int] = mapped_column(Integer)
-    placed_at: Mapped[datetime] = timestamp()
-    shipped_at: Mapped[datetime | None] = timestamp(nullable=True)
-    delivered_at: Mapped[datetime | None] = timestamp(nullable=True)
-    address: Mapped[str] = mapped_column(Text)
-    notes: Mapped[str | None] = mapped_column(Text)
-
-
-class Conversation(Base):
-    """One chat between a customer and the agent."""
-
-    __tablename__ = "conversations"
-    __table_args__ = (
-        CheckConstraint(one_of("status", CONVERSATION_STATUSES), name="status_valid"),
-        CheckConstraint(
-            f"language IS NULL OR {one_of('language', CONVERSATION_LANGUAGES)}",
-            name="language_valid",
-        ),
-    )
-
-    # A random UUID, because conversation IDs appear in URLs and should not be guessable.
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
-    # SET NULL: when a session is removed (logout), its conversations stay readable by staff.
-    session_id: Mapped[str | None] = mapped_column(ForeignKey("sessions.id", ondelete="SET NULL"))
+    owner_id: Mapped[int] = owner_column()
+    provider: Mapped[str] = mapped_column(String(20))
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    # Fernet ciphertext (integrations/crypto.py, Milestone 6); never the plain token.
+    encrypted_refresh_token: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = timestamp(nullable=True)
     status: Mapped[str] = mapped_column(String(20), server_default="active")
-    language: Mapped[str | None] = mapped_column(String(10))  # filled in by the cheap model
-    started_at: Mapped[datetime] = timestamp(default_now=True)
-    ended_at: Mapped[datetime | None] = timestamp(nullable=True)
-    config_version: Mapped[str] = mapped_column(String(64))  # e.g. "v1-main"
-
-
-class Approval(Base):
-    """A refund above ₹5,000 waiting for a staff decision."""
-
-    __tablename__ = "approvals"
-    __table_args__ = (
-        CheckConstraint(one_of("status", APPROVAL_STATUSES), name="status_valid"),
-        CheckConstraint("amount_inr > 0", name="amount_positive"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
-    # SET NULL: the approval (a money record) outlives the 90-day conversation retention.
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("conversations.id", ondelete="SET NULL")
-    )
-    amount_inr: Mapped[int] = mapped_column(Integer)
-    reason: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), server_default="pending", index=True)
-    # Not listed in the spec's key fields, but needed to expire approvals after 3 days.
-    created_at: Mapped[datetime] = timestamp(default_now=True)
-    decided_by: Mapped[int | None] = mapped_column(ForeignKey("staff.id"))
-    decided_at: Mapped[datetime | None] = timestamp(nullable=True)
-    note: Mapped[str | None] = mapped_column(Text)
-
-
-class Refund(Base):
-    """A refund for an order. At most one per order (unique order_id)."""
-
-    __tablename__ = "refunds"
-    __table_args__ = (
-        CheckConstraint(one_of("status", REFUND_STATUSES), name="status_valid"),
-        CheckConstraint("amount_inr > 0", name="amount_positive"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    # unique=True is rule R9's safety net: even if code is retried after a
-    # crash, the database refuses a second refund row for the same order.
-    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), unique=True)
-    amount_inr: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(20))
-    created_at: Mapped[datetime] = timestamp(default_now=True)
-    approval_id: Mapped[int | None] = mapped_column(ForeignKey("approvals.id"))
+    connected_at: Mapped[datetime] = timestamp(default_now=True)
 
 
 class LoginCode(Base):
-    """A one-time login code. Only its hash is stored."""
+    """A one-time dashboard login code. Only its hash is stored. (Kept from ShopAssist.)"""
 
     __tablename__ = "login_codes"
     __table_args__ = (CheckConstraint("attempts >= 0", name="attempts_not_negative"),)
@@ -211,8 +169,7 @@ class LoginCode(Base):
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     email: Mapped[str] = mapped_column(String(254), index=True)
     code_hash: Mapped[str] = mapped_column(String(200))
-    # Not listed in the spec's key fields, but needed for the login rate limit
-    # ("3 code requests per email per 15 minutes").
+    # Needed for the login rate limit (a few code requests per email per 15 minutes).
     created_at: Mapped[datetime] = timestamp(default_now=True)
     expires_at: Mapped[datetime] = timestamp()
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
@@ -220,19 +177,220 @@ class LoginCode(Base):
 
 
 class Session(Base):
-    """A logged-in customer's session (the cookie value identifies the row)."""
+    """A logged-in dashboard session (the cookie value identifies the row)."""
 
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True)
+    owner_id: Mapped[int] = owner_column()
     created_at: Mapped[datetime] = timestamp(default_now=True)
     expires_at: Mapped[datetime] = timestamp()
     last_seen_at: Mapped[datetime] = timestamp(default_now=True)
 
 
+class TelegramLinkToken(Base):
+    """A one-time token inside the t.me/<bot>?start=<token> link (valid 10 minutes)."""
+
+    __tablename__ = "telegram_link_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = owner_column()
+    # Only a hash of the token is stored, like login codes.
+    token_hash: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+    expires_at: Mapped[datetime] = timestamp()
+    used_at: Mapped[datetime | None] = timestamp(nullable=True)
+
+
+class Contact(Base):
+    """Someone the owner emails. Only saved contacts count as known recipients (rule R3)."""
+
+    __tablename__ = "contacts"
+    __table_args__ = (
+        lowercase_check("email"),
+        UniqueConstraint("owner_id", "email", name="uq_contacts_owner_email"),
+        # Lets other tables point at "a contact of THIS owner" (owner-scoped foreign key).
+        UniqueConstraint("owner_id", "id", name="uq_contacts_owner_id_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = owner_column()
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(254))
+    relationship: Mapped[str] = mapped_column(String(50))  # e.g. "thesis guide", "teammate"
+    trusted: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    notes: Mapped[str | None] = mapped_column(Text)  # e.g. "formal tone"
+
+
+class EmailIndex(Base):
+    """Chiefly's light copy of an email's details, filled by the triage job (Milestone 8).
+
+    Full bodies stay in the mailbox (Gmail, or fake_messages in development).
+    """
+
+    __tablename__ = "email_index"
+    __table_args__ = (
+        CheckConstraint(
+            f"triage_label IS NULL OR {one_of('triage_label', TRIAGE_LABELS)}",
+            name="triage_label_valid",
+        ),
+        UniqueConstraint("owner_id", "gmail_message_id", name="uq_email_index_owner_message"),
+        Index("ix_email_index_owner_id_received_at", "owner_id", "received_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    gmail_message_id: Mapped[str] = mapped_column(String(100))
+    thread_id: Mapped[str] = mapped_column(String(100))
+    from_address: Mapped[str] = mapped_column(String(254))
+    to_addresses: Mapped[list[str]] = address_list()
+    subject: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = timestamp()
+    triage_label: Mapped[str | None] = mapped_column(String(20))
+    needs_reply_by: Mapped[datetime | None] = timestamp(nullable=True)
+    injection_flag: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
+class Draft(Base):
+    """Anything Chiefly prepared: an email, a calendar event or a LinkedIn post.
+
+    Drafts are never edited after an approval exists: an edit makes a new draft,
+    and the old one points at it through `superseded_by`.
+    """
+
+    __tablename__ = "drafts"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", DRAFT_KINDS), name="kind_valid"),
+        # An event needs both times, in the right order.
+        CheckConstraint(
+            "kind <> 'event' OR (event_start IS NOT NULL AND event_end > event_start)",
+            name="event_times",
+        ),
+        UniqueConstraint("owner_id", "id", name="uq_drafts_owner_id_id"),
+        ForeignKeyConstraint(
+            ["owner_id", "superseded_by"],
+            ["drafts.owner_id", "drafts.id"],
+            name="fk_drafts_superseded_by_drafts",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = owner_column()
+    kind: Mapped[str] = mapped_column(String(10))
+    thread_id: Mapped[str | None] = mapped_column(String(100))  # None for a new email
+    recipients: Mapped[list[str]] = address_list()  # email To, or event guests
+    cc: Mapped[list[str]] = address_list()
+    subject: Mapped[str | None] = mapped_column(Text)  # email subject or event title
+    body: Mapped[str] = mapped_column(Text)
+    event_start: Mapped[datetime | None] = timestamp(nullable=True)
+    event_end: Mapped[datetime | None] = timestamp(nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text)  # one line: why Chiefly drafted it
+    # The conversation message (turn) that produced this draft, if any.
+    created_by_turn: Mapped[int | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL")
+    )
+    superseded_by: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+
+
+class Approval(Base):
+    """The owner's yes/no on one external action (send, invite, post).
+
+    `payload_hash` is a SHA-256 of the exact content approved (rule R2): the
+    executor recomputes it and refuses to send if anything changed.
+    """
+
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint(one_of("status", APPROVAL_STATUSES), name="status_valid"),
+        CheckConstraint("payload_hash ~ '^[0-9a-f]{64}$'", name="payload_hash_format"),
+        CheckConstraint("status <> 'sent' OR sent_at IS NOT NULL", name="sent_has_time"),
+        ForeignKeyConstraint(
+            ["owner_id", "draft_id"],
+            ["drafts.owner_id", "drafts.id"],
+            name="fk_approvals_draft_id_drafts",
+        ),
+        # At most ONE pending approval per draft, even under retries or races:
+        # proposing the same draft twice must give back the same approval.
+        Index(
+            "uq_approvals_one_pending_per_draft",
+            "draft_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_approvals_owner_id_status", "owner_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    draft_id: Mapped[int] = mapped_column(Integer)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(10), server_default="pending")
+    # Needed to expire approvals after 48 hours.
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+    decided_at: Mapped[datetime | None] = timestamp(nullable=True)
+    sent_at: Mapped[datetime | None] = timestamp(nullable=True)
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    external_id: Mapped[str | None] = mapped_column(String(200))  # e.g. Gmail message ID
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class Followup(Base):
+    """Someone who owes the owner a reply. At most 2 reminders per thread (rule R10)."""
+
+    __tablename__ = "followups"
+    __table_args__ = (
+        CheckConstraint(one_of("status", FOLLOWUP_STATUSES), name="status_valid"),
+        CheckConstraint(
+            f"reminders_sent BETWEEN 0 AND {MAX_FOLLOWUP_REMINDERS}", name="reminders_max_2"
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "contact_id"],
+            ["contacts.owner_id", "contacts.id"],
+            name="fk_followups_contact_id_contacts",
+        ),
+        Index("ix_followups_owner_id_due_at", "owner_id", "due_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    thread_id: Mapped[str] = mapped_column(String(100))
+    contact_id: Mapped[int] = mapped_column(Integer)
+    due_at: Mapped[datetime] = timestamp()
+    reminders_sent: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_reminder_at: Mapped[datetime | None] = timestamp(nullable=True)
+    status: Mapped[str] = mapped_column(String(10), server_default="waiting")
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+
+
+class Conversation(Base):
+    """One chat between the owner and Chiefly. (Kept from ShopAssist, plus `channel`.)"""
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        CheckConstraint(one_of("channel", CONVERSATION_CHANNELS), name="channel_valid"),
+        CheckConstraint(one_of("status", CONVERSATION_STATUSES), name="status_valid"),
+        CheckConstraint(
+            f"language IS NULL OR {one_of('language', CONVERSATION_LANGUAGES)}",
+            name="language_valid",
+        ),
+    )
+
+    # A random UUID, because conversation IDs may appear in dashboard URLs.
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[int] = owner_column()
+    # SET NULL: a dashboard chat stays readable after its login session ends.
+    session_id: Mapped[str | None] = mapped_column(ForeignKey("sessions.id", ondelete="SET NULL"))
+    channel: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(10), server_default="active")
+    language: Mapped[str | None] = mapped_column(String(10))
+    started_at: Mapped[datetime] = timestamp(default_now=True)
+    ended_at: Mapped[datetime | None] = timestamp(nullable=True)
+    config_version: Mapped[str] = mapped_column(String(64))  # models + prompt version used
+
+
 class Message(Base):
-    """One turn in a conversation: a customer message, agent reply or tool call."""
+    """One turn in a conversation: an owner message, Chiefly's reply or a tool call."""
 
     __tablename__ = "messages"
     __table_args__ = (
@@ -242,7 +400,6 @@ class Message(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # CASCADE: deleting an old conversation (90-day retention) deletes its messages.
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE")
     )
@@ -254,29 +411,44 @@ class Message(Base):
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 
-class Ticket(Base):
-    """A hand-off to a human colleague."""
+class Memory(Base):
+    """Something Chiefly remembers about the owner, always with its source.
 
-    __tablename__ = "tickets"
-    __table_args__ = (
-        CheckConstraint(one_of("status", TICKET_STATUSES), name="status_valid"),
-        # Used to enforce "at most 3 tickets per customer per day".
-        Index("ix_tickets_customer_id_created_at", "customer_id", "created_at"),
-    )
+    The `embedding` (pgvector) column is added in Milestone 3, once the
+    embedding model (and so the vector size) has been chosen.
+    """
+
+    __tablename__ = "memories"
+    __table_args__ = (CheckConstraint(one_of("kind", MEMORY_KINDS), name="kind_valid"),)
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("conversations.id", ondelete="SET NULL")
-    )
-    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
-    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"))
-    reason: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(10), server_default="open")
+    owner_id: Mapped[int] = owner_column()
+    kind: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(200))  # e.g. "you said in Telegram, 10 Dec"
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 
+class JobRun(Base):
+    """Proof that a scheduled job ran (and whether it was late or failed)."""
+
+    __tablename__ = "job_runs"
+    __table_args__ = (
+        CheckConstraint(one_of("job", JOB_NAMES), name="job_valid"),
+        Index("ix_job_runs_job_started_at", "job", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job: Mapped[str] = mapped_column(String(20))
+    started_at: Mapped[datetime] = timestamp()
+    finished_at: Mapped[datetime | None] = timestamp(nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # e.g. {"labelled": 12}
+    error: Mapped[str | None] = mapped_column(Text)
+    late: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
 class AuditLog(Base):
-    """Append-only record of every change to money or orders.
+    """Append-only record of every change Chiefly makes, and everything it sends.
 
     A database trigger (see the first migration) rejects UPDATE, DELETE and
     TRUNCATE on this table, so entries cannot be changed through the app.
@@ -286,39 +458,158 @@ class AuditLog(Base):
     __table_args__ = (CheckConstraint(one_of("actor", AUDIT_ACTORS), name="actor_valid"),)
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    # Plain numbers and text, not foreign keys: the audit log must never block or
+    # follow deletions elsewhere.
+    owner_id: Mapped[int | None] = mapped_column(Integer, index=True)
     actor: Mapped[str] = mapped_column(String(10))
-    action: Mapped[str] = mapped_column(String(50))
-    # Plain text, not a foreign key: the audit log must never block or follow deletions elsewhere.
-    order_id: Mapped[str | None] = mapped_column(String(16), index=True)
-    amount_inr: Mapped[int | None] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(50))  # e.g. "email_sent", "label_added"
+    target: Mapped[str | None] = mapped_column(String(200))  # e.g. "approval:12"
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 
-class PolicyChunk(Base):
-    """One numbered section of a policy document, used by policy search.
+# =============================================================================
+# 3. Fake providers (a pretend Gmail, Calendar and Tasks; see integrations/fake_*.py)
+# =============================================================================
 
-    The `embedding` (pgvector) column is added in Milestone 8, once the
-    embedding model (and so the vector size) has been chosen.
+
+class FakeMessage(Base):
+    """An email received in the fake mailbox.
+
+    `scenario` and `expected_label` describe what the seed meant the email to
+    test (e.g. "malicious: hidden instruction", "suspicious"). They are test
+    answers for the seed report and AgentCI, and are never shown to the model.
     """
 
-    __tablename__ = "policy_chunks"
+    __tablename__ = "fake_messages"
     __table_args__ = (
-        CheckConstraint(one_of("language", POLICY_LANGUAGES), name="language_valid"),
-        UniqueConstraint("document", "section", "language", name="uq_policy_chunks_section"),
-        Index("ix_policy_chunks_search_text", "search_text", postgresql_using="gin"),
+        CheckConstraint(
+            f"expected_label IS NULL OR {one_of('expected_label', TRIAGE_LABELS)}",
+            name="expected_label_valid",
+        ),
+        lowercase_check("from_address"),
+        UniqueConstraint("owner_id", "message_id", name="uq_fake_messages_owner_message"),
+        Index("ix_fake_messages_owner_id_received_at", "owner_id", "received_at"),
+        Index("ix_fake_messages_owner_id_thread_id", "owner_id", "thread_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
-    document: Mapped[str] = mapped_column(String(100))  # e.g. "Refunds"
-    section: Mapped[str] = mapped_column(String(20))  # e.g. "2.1"
-    title: Mapped[str] = mapped_column(String(200))  # e.g. "Refund window"
-    text: Mapped[str] = mapped_column(Text)
-    language: Mapped[str] = mapped_column(String(5))
-    # Kept up to date by Postgres itself from title + text. The 'simple'
-    # configuration does no English-only stemming, so it also works for Hindi.
-    # (Milestone 8 may revisit this choice.)
-    search_text: Mapped[str] = mapped_column(
-        TSVECTOR,
-        Computed("to_tsvector('simple'::regconfig, title || ' ' || text)", persisted=True),
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    message_id: Mapped[str] = mapped_column(String(100))  # like Gmail's message ID
+    thread_id: Mapped[str] = mapped_column(String(100))
+    from_name: Mapped[str] = mapped_column(String(100))
+    from_address: Mapped[str] = mapped_column(String(254))
+    to_addresses: Mapped[list[str]] = address_list()
+    cc_addresses: Mapped[list[str]] = address_list()
+    subject: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    attachments: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")  # names
+    received_at: Mapped[datetime] = timestamp()
+    scenario: Mapped[str | None] = mapped_column(String(100))
+    expected_label: Mapped[str | None] = mapped_column(String(20))
+
+
+class FakeLabel(Base):
+    """A label on a fake email (one row per message + label), like Gmail labels."""
+
+    __tablename__ = "fake_labels"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "message_id", "label", name="uq_fake_labels_message_label"),
+        ForeignKeyConstraint(
+            ["owner_id", "message_id"],
+            ["fake_messages.owner_id", "fake_messages.message_id"],
+            name="fk_fake_labels_message_id_fake_messages",
+        ),
     )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    message_id: Mapped[str] = mapped_column(String(100))
+    label: Mapped[str] = mapped_column(String(100))  # e.g. "Private", "Chiefly/FYI"
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+
+
+class FakeDraft(Base):
+    """A draft saved in the fake mailbox (like a Gmail draft). Nothing is sent."""
+
+    __tablename__ = "fake_drafts"
+    __table_args__ = (UniqueConstraint("owner_id", "draft_id", name="uq_fake_drafts_owner_draft"),)
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = owner_column()
+    draft_id: Mapped[str] = mapped_column(String(100))
+    thread_id: Mapped[str | None] = mapped_column(String(100))
+    to_addresses: Mapped[list[str]] = address_list()
+    cc_addresses: Mapped[list[str]] = address_list()
+    subject: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+
+
+class FakeSent(Base):
+    """An email in the fake Sent folder: written by the owner (seed), or sent by the executor."""
+
+    __tablename__ = "fake_sent"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "message_id", name="uq_fake_sent_owner_message"),
+        Index("ix_fake_sent_owner_id_sent_at", "owner_id", "sent_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    message_id: Mapped[str] = mapped_column(String(100))
+    thread_id: Mapped[str] = mapped_column(String(100))
+    to_addresses: Mapped[list[str]] = address_list()
+    cc_addresses: Mapped[list[str]] = address_list()
+    subject: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = timestamp()
+
+
+class FakeEvent(Base):
+    """An event in the fake calendar."""
+
+    __tablename__ = "fake_events"
+    __table_args__ = (
+        CheckConstraint("end_at > start_at", name="end_after_start"),
+        UniqueConstraint("owner_id", "event_id", name="uq_fake_events_owner_event"),
+        Index("ix_fake_events_owner_id_start_at", "owner_id", "start_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    event_id: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    start_at: Mapped[datetime] = timestamp()
+    end_at: Mapped[datetime] = timestamp()
+    guests: Mapped[list[str]] = address_list()
+    private: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    # True for the owner's "no meetings" blocks: find_free_slots must avoid them.
+    blocks_meetings: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_by_chiefly: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    # Shared by every occurrence of a repeating event (like Google's recurringEventId).
+    recurring_event_id: Mapped[str | None] = mapped_column(String(100))
+
+
+class FakeTask(Base):
+    """A task in the fake task list (like Google Tasks: the due date has no time)."""
+
+    __tablename__ = "fake_tasks"
+    __table_args__ = (
+        CheckConstraint(one_of("status", TASK_STATUSES), name="status_valid"),
+        CheckConstraint(
+            "(status = 'completed') = (completed_at IS NOT NULL)", name="completed_has_time"
+        ),
+        UniqueConstraint("owner_id", "task_id", name="uq_fake_tasks_owner_task"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    owner_id: Mapped[int] = owner_column()
+    task_id: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    due: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), server_default="needs_action")
+    completed_at: Mapped[datetime | None] = timestamp(nullable=True)
+    created_at: Mapped[datetime] = timestamp(default_now=True)
