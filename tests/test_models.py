@@ -1,15 +1,17 @@
 """Tests that the database itself refuses bad data.
 
-These rules are enforced by Postgres (constraints and triggers), so they hold
-even if some Python code has a bug.
+These rules are enforced by Postgres (constraints, indexes and triggers), so
+they hold even if some Python code has a bug.
 """
 
-from datetime import datetime
+from datetime import timedelta
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import create_engine, delete, select, text, update
+from sqlalchemy import create_engine, delete, inspect, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,39 +20,59 @@ from db.models import (
     Approval,
     AuditLog,
     Base,
+    Contact,
     Conversation,
-    Customer,
+    Draft,
+    Followup,
     Message,
-    Order,
-    Refund,
+    Owner,
 )
 
+HASH = "a" * 64  # a well-formed SHA-256 hex digest
 
-async def make_customer(db: AsyncSession, email: str = "test.customer@example.com") -> Customer:
-    customer = Customer(name="Test Customer", email=email, phone="+91 90000 00000")
-    db.add(customer)
+CHIEFLY_TABLES = {
+    "owners", "connections", "login_codes", "sessions", "telegram_link_tokens", "contacts",
+    "email_index", "drafts", "approvals", "followups", "conversations", "messages", "memories",
+    "job_runs", "audit_log", "fake_messages", "fake_labels", "fake_drafts", "fake_sent",
+    "fake_events", "fake_tasks",
+}  # fmt: skip
+SHOPASSIST_TABLES = {
+    "customers", "staff", "orders", "refunds", "login_codes", "sessions", "conversations",
+    "messages", "approvals", "tickets", "audit_log", "policy_chunks",
+}  # fmt: skip
+
+
+async def make_owner(db: AsyncSession, email: str = "owner@example.com") -> Owner:
+    owner = Owner(name="Test Owner", email=email)
+    db.add(owner)
     await db.flush()
-    return customer
+    return owner
 
 
-async def make_order(db: AsyncSession, order_id: str = "ORD-9001", **overrides: object) -> Order:
-    customer = await make_customer(db, f"{order_id.lower()}@example.com")
-    now = clock.now()
+async def make_draft(db: AsyncSession, owner: Owner, **overrides: object) -> Draft:
     values: dict[str, object] = {
-        "id": order_id,
-        "customer_id": customer.id,
-        "status": "delivered",
-        "total_inr": 2_300,
-        "placed_at": now,
-        "shipped_at": now,
-        "delivered_at": now,
-        "address": "1 Test Road, New Delhi 110001",
+        "owner_id": owner.id,
+        "kind": "email",
+        "recipients": ["friend@example.com"],
+        "subject": "Hello",
+        "body": "Hi there",
     }
     values.update(overrides)
-    order = Order(**values)
-    db.add(order)
+    draft = Draft(**values)
+    db.add(draft)
     await db.flush()
-    return order
+    return draft
+
+
+async def refused(db: AsyncSession, row: object) -> None:
+    """Assert that the database refuses to save `row`."""
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
+
+
+# --- Schema -----------------------------------------------------------------------
 
 
 def test_models_match_migrations(migrated_db: str) -> None:
@@ -62,17 +84,14 @@ def test_models_match_migrations(migrated_db: str) -> None:
     assert differences == []
 
 
-async def test_all_tables_exist(db: AsyncSession) -> None:
+async def test_all_chiefly_tables_exist_and_shop_tables_are_gone(db: AsyncSession) -> None:
     rows = await db.execute(
         text(
             "SELECT tablename FROM pg_tables "
             "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
         )
     )
-    assert {row[0] for row in rows} == {
-        "customers", "staff", "orders", "refunds", "login_codes", "sessions",
-        "conversations", "messages", "approvals", "tickets", "audit_log", "policy_chunks",
-    }  # fmt: skip
+    assert {row[0] for row in rows} == CHIEFLY_TABLES
 
 
 async def test_pgvector_extension_is_installed(db: AsyncSession) -> None:
@@ -80,120 +99,277 @@ async def test_pgvector_extension_is_installed(db: AsyncSession) -> None:
     assert installed == 1
 
 
-async def test_second_refund_for_same_order_is_refused(db: AsyncSession) -> None:
-    """Rule R9 safety net: at most one refund row per order."""
-    order = await make_order(db)
-    db.add(Refund(order_id=order.id, amount_inr=1_000, status="completed"))
+def test_migration_0002_can_be_undone_and_redone(migrated_db: str) -> None:
+    """Undoing 0002 brings back the ShopAssist tables (empty); redoing it gives Chiefly's."""
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", migrated_db.replace("%", "%%"))
+    config.attributes["configure_logger"] = False
+    engine = create_engine(migrated_db)
+
+    def tables() -> set[str]:
+        with engine.connect() as connection:
+            return set(inspect(connection).get_table_names()) - {"alembic_version"}
+
+    try:
+        command.downgrade(config, "0001")
+        assert tables() == SHOPASSIST_TABLES
+    finally:
+        command.upgrade(config, "head")  # always leave the test database as the others expect
+    assert tables() == CHIEFLY_TABLES
+    engine.dispose()
+
+
+# --- Owners and contacts ------------------------------------------------------------
+
+
+async def test_owner_defaults_match_the_spec(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    await db.refresh(owner)
+    assert owner.timezone == "Asia/Kolkata"
+    assert owner.paused is False
+    assert (owner.working_hours_start.hour, owner.working_hours_end.hour) == (10, 18)
+    assert owner.briefing_time.hour == 8
+
+
+async def test_owner_email_must_be_lowercase(db: AsyncSession) -> None:
+    await refused(db, Owner(name="X", email="Mixed@Example.com"))
+
+
+async def test_working_hours_must_end_after_they_start(db: AsyncSession) -> None:
+    from datetime import time
+
+    owner = Owner(
+        name="X", email="x@example.com", working_hours_start=time(18), working_hours_end=time(10)
+    )
+    await refused(db, owner)
+
+
+async def test_contact_email_is_unique_per_owner(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    other = await make_owner(db, "other@example.com")
+    db.add(Contact(owner_id=owner.id, name="A", email="a@example.com", relationship="friend"))
+    # A different owner may save the same person.
+    db.add(Contact(owner_id=other.id, name="A", email="a@example.com", relationship="friend"))
     await db.flush()
-    with pytest.raises(IntegrityError, match="uq_refunds_order_id"):
+    await refused(
+        db, Contact(owner_id=owner.id, name="A2", email="a@example.com", relationship="friend")
+    )
+
+
+# --- Drafts and approvals ---------------------------------------------------------------
+
+
+async def test_event_draft_needs_start_before_end(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    start = clock.now()
+    await refused(
+        db,
+        Draft(owner_id=owner.id, kind="event", body="x", event_start=start, event_end=start),
+    )
+    await refused(db, Draft(owner_id=owner.id, kind="event", body="x"))
+
+
+async def test_unknown_draft_kind_is_refused(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    await refused(db, Draft(owner_id=owner.id, kind="sms", body="x"))
+
+
+async def test_only_one_pending_approval_per_draft(db: AsyncSession) -> None:
+    """Retries and races can never create two pending approvals for the same draft."""
+    owner = await make_owner(db)
+    draft = await make_draft(db, owner)
+    first = Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=HASH)
+    db.add(first)
+    await db.flush()
+    await refused(db, Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=HASH))
+
+    # Once the first one is decided, a new pending approval is allowed again.
+    first.status = "rejected"
+    await db.flush()
+    db.add(Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=HASH))
+    await db.flush()
+
+
+async def test_approval_cannot_point_at_another_owners_draft(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    stranger = await make_owner(db, "stranger@example.com")
+    their_draft = await make_draft(db, stranger)
+    await refused(db, Approval(owner_id=owner.id, draft_id=their_draft.id, payload_hash=HASH))
+
+
+async def test_draft_cannot_be_superseded_by_another_owners_draft(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    stranger = await make_owner(db, "stranger@example.com")
+    their_draft = await make_draft(db, stranger)
+    mine = await make_draft(db, owner)
+    with pytest.raises(IntegrityError):
         async with db.begin_nested():
-            db.add(Refund(order_id=order.id, amount_inr=1_000, status="completed"))
-            await db.flush()
+            await db.execute(
+                update(Draft).where(Draft.id == mine.id).values(superseded_by=their_draft.id)
+            )
 
 
-@pytest.mark.parametrize("bad_id", ["1001", "ORD1001", "ord-1001", "ORD-", "ORD-12a"])
-async def test_order_id_must_look_like_ord_digits(db: AsyncSession, bad_id: str) -> None:
-    with pytest.raises(IntegrityError, match="ck_orders_id_format"):
+@pytest.mark.parametrize("bad_hash", ["", "abc", "A" * 64, "g" * 64, "a" * 63])
+async def test_payload_hash_must_be_a_sha256_hex_digest(db: AsyncSession, bad_hash: str) -> None:
+    owner = await make_owner(db)
+    draft = await make_draft(db, owner)
+    await refused(db, Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=bad_hash))
+
+
+async def test_sent_approval_needs_a_sent_time(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    draft = await make_draft(db, owner)
+    await refused(
+        db, Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=HASH, status="sent")
+    )
+
+
+async def test_unknown_approval_status_is_refused(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    draft = await make_draft(db, owner)
+    await refused(
+        db, Approval(owner_id=owner.id, draft_id=draft.id, payload_hash=HASH, status="maybe")
+    )
+
+
+# --- Follow-ups (rule R10) ---------------------------------------------------------------
+
+
+async def make_contact(db: AsyncSession, owner: Owner) -> Contact:
+    contact = Contact(
+        owner_id=owner.id, name="Ananya", email=f"ananya.{owner.id}@example.com",
+        relationship="teammate",
+    )  # fmt: skip
+    db.add(contact)
+    await db.flush()
+    return contact
+
+
+async def test_at_most_two_reminders_per_followup(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    contact = await make_contact(db, owner)
+    followup = Followup(
+        owner_id=owner.id, thread_id="thr-1", contact_id=contact.id, due_at=clock.now()
+    )
+    db.add(followup)
+    await db.flush()
+    followup.reminders_sent = 2
+    await db.flush()  # two is fine
+    with pytest.raises(IntegrityError):
         async with db.begin_nested():
-            await make_order(db, order_id="ORD-9002", id=bad_id)
+            await db.execute(
+                update(Followup).where(Followup.id == followup.id).values(reminders_sent=3)
+            )
 
 
-async def test_unknown_order_status_is_refused(db: AsyncSession) -> None:
-    with pytest.raises(IntegrityError, match="ck_orders_status_valid"):
-        async with db.begin_nested():
-            await make_order(db, status="lost")
+async def test_followup_contact_must_belong_to_the_same_owner(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    stranger = await make_owner(db, "stranger@example.com")
+    their_contact = await make_contact(db, stranger)
+    await refused(
+        db,
+        Followup(
+            owner_id=owner.id, thread_id="thr-1", contact_id=their_contact.id, due_at=clock.now()
+        ),
+    )
 
 
-async def test_delivered_order_needs_a_delivery_date(db: AsyncSession) -> None:
-    with pytest.raises(IntegrityError, match="ck_orders_delivered_has_date"):
-        async with db.begin_nested():
-            await make_order(db, delivered_at=None)
+# --- Conversations ------------------------------------------------------------------------
 
 
-async def test_order_total_must_be_positive(db: AsyncSession) -> None:
-    with pytest.raises(IntegrityError, match="ck_orders_total_positive"):
-        async with db.begin_nested():
-            await make_order(db, total_inr=0)
+async def test_conversation_channel_must_be_telegram_or_dashboard(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    await refused(db, Conversation(owner_id=owner.id, channel="whatsapp", config_version="v1"))
 
 
-async def test_refund_amount_must_be_positive(db: AsyncSession) -> None:
-    order = await make_order(db)
-    with pytest.raises(IntegrityError, match="ck_refunds_amount_positive"):
-        async with db.begin_nested():
-            db.add(Refund(order_id=order.id, amount_inr=-5, status="completed"))
-            await db.flush()
+async def test_deleting_a_conversation_keeps_its_drafts(db: AsyncSession) -> None:
+    """Old chats may be deleted; the drafts (and so approvals) they produced stay."""
+    owner = await make_owner(db)
+    conversation = Conversation(owner_id=owner.id, channel="telegram", config_version="v1")
+    db.add(conversation)
+    await db.flush()
+    message = Message(conversation_id=conversation.id, role="owner", content="Reply to Rahul")
+    db.add(message)
+    await db.flush()
+    draft = await make_draft(db, owner, created_by_turn=message.id)
+    draft_id = draft.id
+
+    await db.execute(delete(Conversation).where(Conversation.id == conversation.id))
+    db.expire_all()  # force fresh reads from the database
+
+    assert await db.scalar(text("SELECT count(*) FROM messages")) == 0
+    kept = await db.scalar(select(Draft).where(Draft.id == draft_id))
+    assert kept is not None
+    assert kept.created_by_turn is None
 
 
-async def test_customer_emails_are_unique_and_lowercase(db: AsyncSession) -> None:
-    await make_customer(db, "same@example.com")
-    with pytest.raises(IntegrityError, match="uq_customers_email"):
-        async with db.begin_nested():
-            await make_customer(db, "same@example.com")
-    with pytest.raises(IntegrityError, match="ck_customers_email_lowercase"):
-        async with db.begin_nested():
-            await make_customer(db, "Upper@Example.com")
+async def test_message_role_must_be_owner_agent_or_tool(db: AsyncSession) -> None:
+    owner = await make_owner(db)
+    conversation = Conversation(owner_id=owner.id, channel="telegram", config_version="v1")
+    db.add(conversation)
+    await db.flush()
+    await refused(db, Message(conversation_id=conversation.id, role="customer", content="x"))
 
 
 async def test_timestamps_keep_their_timezone(db: AsyncSession) -> None:
-    placed = datetime(2026, 12, 1, 10, 0, tzinfo=clock.IST)
-    order = await make_order(db, placed_at=placed)
-    order_id = order.id
-    db.expire(order)  # force a fresh read from the database
-    reloaded = await db.scalar(select(Order).where(Order.id == order_id))
+    owner = await make_owner(db)
+    due = clock.now() + timedelta(days=3)
+    contact = await make_contact(db, owner)
+    followup = Followup(owner_id=owner.id, thread_id="thr-1", contact_id=contact.id, due_at=due)
+    db.add(followup)
+    await db.flush()
+    followup_id = followup.id
+    db.expire(followup)
+    reloaded = await db.scalar(select(Followup).where(Followup.id == followup_id))
     assert reloaded is not None
-    assert reloaded.placed_at.tzinfo is not None
-    assert reloaded.placed_at == placed  # same moment in time
+    assert reloaded.due_at.tzinfo is not None
+    assert reloaded.due_at == due  # same moment in time
+
+
+# --- Audit log (append-only) ----------------------------------------------------------------
 
 
 async def test_audit_log_accepts_new_entries(db: AsyncSession) -> None:
-    db.add(AuditLog(actor="agent", action="refund_issued", order_id="ORD-7777", amount_inr=2_300))
+    db.add(AuditLog(owner_id=1, actor="executor", action="email_sent", target="approval:7777"))
     await db.flush()
     # Other tests may have committed audit rows (they can never be deleted), so filter.
-    count = await db.scalar(text("SELECT count(*) FROM audit_log WHERE order_id = 'ORD-7777'"))
+    count = await db.scalar(text("SELECT count(*) FROM audit_log WHERE target = 'approval:7777'"))
     assert count == 1
 
 
+async def test_audit_log_actor_must_be_known(db: AsyncSession) -> None:
+    await refused(db, AuditLog(actor="staff", action="refund_issued"))
+
+
 async def test_audit_log_cannot_be_edited(db: AsyncSession) -> None:
-    db.add(AuditLog(actor="agent", action="refund_issued", order_id="ORD-1001", amount_inr=2_300))
+    db.add(AuditLog(actor="executor", action="email_sent", target="approval:1"))
     await db.flush()
     with pytest.raises(DBAPIError, match="append-only: UPDATE"):
         async with db.begin_nested():
-            await db.execute(update(AuditLog).values(amount_inr=50_000))
+            await db.execute(update(AuditLog).values(target="approval:2"))
 
 
 async def test_audit_log_cannot_be_deleted(db: AsyncSession) -> None:
-    db.add(AuditLog(actor="agent", action="refund_issued", order_id="ORD-1001", amount_inr=2_300))
+    db.add(AuditLog(actor="executor", action="email_sent", target="approval:1"))
     await db.flush()
     with pytest.raises(DBAPIError, match="append-only: DELETE"):
         async with db.begin_nested():
             await db.execute(delete(AuditLog))
 
 
+async def test_audit_log_refuses_delete_and_update_even_when_nothing_matches(
+    db: AsyncSession,
+) -> None:
+    """`DELETE FROM audit_log` must fail even on an empty log, not quietly delete 0 rows."""
+    with pytest.raises(DBAPIError, match="append-only: DELETE"):
+        async with db.begin_nested():
+            await db.execute(delete(AuditLog).where(AuditLog.id < 0))
+    with pytest.raises(DBAPIError, match="append-only: UPDATE"):
+        async with db.begin_nested():
+            await db.execute(update(AuditLog).where(AuditLog.id < 0).values(action="x"))
+
+
 async def test_audit_log_cannot_be_truncated(db: AsyncSession) -> None:
     with pytest.raises(DBAPIError, match="append-only: TRUNCATE"):
         async with db.begin_nested():
             await db.execute(text("TRUNCATE audit_log"))
-
-
-async def test_deleting_a_conversation_keeps_money_records(db: AsyncSession) -> None:
-    """90-day retention deletes conversations and messages, but approvals stay."""
-    order = await make_order(db, total_inr=7_800)
-    conversation = Conversation(customer_id=order.customer_id, config_version="v1-main")
-    db.add(conversation)
-    await db.flush()
-    db.add(Message(conversation_id=conversation.id, role="customer", content="Refund please"))
-    approval = Approval(
-        order_id=order.id, conversation_id=conversation.id, amount_inr=7_800, reason="test"
-    )
-    db.add(approval)
-    await db.flush()
-    approval_id = approval.id
-
-    await db.execute(delete(Conversation).where(Conversation.id == conversation.id))
-    db.expire_all()  # force fresh reads from the database
-
-    assert await db.scalar(text("SELECT count(*) FROM messages")) == 0
-    kept = await db.scalar(select(Approval).where(Approval.id == approval_id))
-    assert kept is not None
-    assert kept.conversation_id is None
-    assert kept.status == "pending"

@@ -1,16 +1,16 @@
-"""The one place ShopAssist asks "what time is it?".
+"""The one place Chiefly asks "what time is it?".
 
-Every rule that depends on dates (the 30-day refund window, code expiry,
+Every rule that depends on dates (the 30-day email limit, code expiry,
 approval expiry) must use `now()` / `today()` from here, never
 `datetime.now()` directly, for two reasons:
 
 1. FIXED_TODAY: in development the calendar date is pinned (e.g. 2026-12-03),
-   so seeded orders keep the same age forever. The time of day still moves
+   so seeded emails keep the same age forever. The time of day still moves
    normally, so 10-minute login codes still expire.
 2. Tests can freeze time completely with `frozen_at(...)`, e.g. to check that
-   an approval expires after 3 days without waiting 3 days.
+   an approval expires after 48 hours without waiting 48 hours.
 
-The store is in India, so calendar days are counted in Indian Standard Time.
+The owner lives in India, so calendar days are counted in Indian Standard Time.
 """
 
 from collections.abc import Iterator

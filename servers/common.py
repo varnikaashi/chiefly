@@ -1,15 +1,17 @@
-"""Pieces shared by all three MCP servers.
+"""Pieces shared by all five Chiefly MCP servers (Mail, Calendar, Tasks, People, Social).
 
-- `ShopAssistMCP`: the SDK's MCPServer, but invalid arguments come back as short
+- `ChieflyMCP`: the SDK's MCPServer, but invalid arguments come back as short
   sentences the model can act on, instead of a technical validation dump.
-- Input types (`OrderId`, `CustomerId`, ...) so every server validates the same way.
-- `wrap_untrusted`: marks free text from the database (order notes, policy text)
+- `OwnerId`: the hidden input every tool takes. The agent fills it in from the
+  linked Telegram chat or dashboard session; the model never sees or chooses it.
+- `wrap_untrusted`: marks outside text (email bodies, event descriptions, links)
   as data, so the model is never tempted to follow instructions hidden in it.
 - `inr()` and `indian_date()`: amounts and dates written the Indian way.
 - `add_health_route` and `serve`: the /health endpoint and the HTTP runner.
+
+Kept from ShopAssist, where this pattern was first built for the Orders server.
 """
 
-import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -24,30 +26,22 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from core import clock
-from db.models import ORDER_ID_PATTERN
 from db.session import run
 
 # --- Inputs ---------------------------------------------------------------------
 
 # Hidden inputs: the agent removes these from the schema the model sees and fills
-# them in from the logged-in session (rule R1). The model can never choose them.
-HIDDEN_ARGUMENTS = ("customer_id", "conversation_id")
+# them in from the linked chat or dashboard session. The model can never choose them.
+HIDDEN_ARGUMENTS = ("owner_id",)
 
-CustomerId = Annotated[
-    int, Field(gt=0, description="Hidden: added by the agent from the login session.")
-]
-ConversationId = Annotated[
-    uuid.UUID | None, Field(description="Hidden: added by the agent from the current chat.")
-]
-OrderId = Annotated[
-    str, Field(pattern=ORDER_ID_PATTERN, description="The order ID, for example ORD-1001.")
+OwnerId = Annotated[
+    int, Field(gt=0, description="Hidden: added by the agent from the linked chat or session.")
 ]
 
-# Clear sentences for invalid arguments, by argument name.
-_ARGUMENT_HELP = {
-    "order_id": "order_id must be an order ID like ORD-1001. Ask the customer for it if unsure.",
-    "address": "The address must be 10 to 200 characters. Ask the customer for the full address.",
-    "amount_inr": "amount_inr must be a whole number of rupees greater than 0.",
+# Clear sentences for invalid arguments, by argument name. The servers built in
+# later milestones add their own entries here.
+_ARGUMENT_HELP: dict[str, str] = {
+    "owner_id": "owner_id is missing or invalid. It is filled in by the agent, not the model.",
 }
 
 
@@ -63,7 +57,7 @@ def _explain(error: ValidationError) -> str:
     return "Invalid arguments. " + " ".join(dict.fromkeys(sentences))
 
 
-class ShopAssistMCP(MCPServer):
+class ChieflyMCP(MCPServer):
     """MCPServer with model-friendly messages for invalid arguments."""
 
     async def call_tool(
@@ -86,7 +80,7 @@ def result_text(result: CallToolResult) -> str:
 
 
 def wrap_untrusted(source: str, content: str) -> str:
-    """Put free text from the database inside clearly labelled data markers.
+    """Put outside text (an email body, an event description, a link) inside data markers.
 
     Angle brackets are escaped so the text cannot close the marker early and
     smuggle "instructions" outside it.
