@@ -285,6 +285,8 @@ class Draft(Base):
     event_start: Mapped[datetime | None] = timestamp(nullable=True)
     event_end: Mapped[datetime | None] = timestamp(nullable=True)
     reason: Mapped[str | None] = mapped_column(Text)  # one line: why Chiefly drafted it
+    # The same draft in the mailbox (e.g. a Gmail draft ID), so it can be tidied up later.
+    provider_draft_id: Mapped[str | None] = mapped_column(String(100))
     # The conversation message (turn) that produced this draft, if any.
     created_by_turn: Mapped[int | None] = mapped_column(
         ForeignKey("messages.id", ondelete="SET NULL")
@@ -326,6 +328,11 @@ class Approval(Base):
     draft_id: Mapped[int] = mapped_column(Integer)
     payload_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(10), server_default="pending")
+    # What the recipient check found when the approval was made, for the card:
+    # addresses never seen in the thread or saved contacts (rule R3, "NEW RECIPIENT")
+    # and whether the email passes the thread on to someone new (rule R4, "FORWARD").
+    new_recipients: Mapped[list[str]] = address_list()
+    forward: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # Needed to expire approvals after 48 hours.
     created_at: Mapped[datetime] = timestamp(default_now=True)
     decided_at: Mapped[datetime | None] = timestamp(nullable=True)
