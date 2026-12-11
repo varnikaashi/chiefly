@@ -12,8 +12,8 @@ piece of code (the executor) can send, and only what you approved, unchanged.
 - Build plan and milestones: [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md)
 - What each milestone built, in plain English: [`docs/milestones.md`](docs/milestones.md)
 
-**Status:** Milestone 1 (project repurposed from ShopAssist; Chiefly tables; fake mailbox,
-calendar and tasks with seed data). Nothing touches a real account yet.
+**Status:** Milestone 2 (Mail and Calendar MCP servers on the fake mailbox and calendar, with
+their safety rules in code). Nothing touches a real account yet.
 
 > Chiefly grew out of an earlier project, ShopAssist (a customer-support agent). Its foundations
 > (database setup, login codes, audit log, MCP server pattern, tests) were kept; its documents are
@@ -81,6 +81,33 @@ uv run mypy .                    # type checks
 The tests wipe and rebuild `chiefly_test` each run. Your development data in `chiefly` is never
 touched.
 
+## Running the MCP servers
+
+Each server runs in its own PowerShell window and stays running until you press Ctrl+C:
+
+```powershell
+uv run python -m servers.mail.server       # Mail server     http://127.0.0.1:8001/mcp
+uv run python -m servers.calendar.server   # Calendar server http://127.0.0.1:8002/mcp
+```
+
+`http://127.0.0.1:8001/health` answers `{"status":"ok",...}` while a server can reach the database.
+
+To try the tools by hand, use the [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+(needs Node.js 22.23 or newer). Every tool needs `owner_id=1` (the fake owner); in real use the agent
+fills this in and the AI model never sees it. For example:
+
+```powershell
+npx -y @modelcontextprotocol/inspector --cli http://127.0.0.1:8001/mcp --method tools/list
+npx -y @modelcontextprotocol/inspector --cli http://127.0.0.1:8001/mcp --method tools/call --tool-name search_emails --tool-arg owner_id=1 --tool-arg query=thesis
+```
+
+In PowerShell, write a list argument with `\"` around each address, for example
+`--tool-arg 'recipients=[\"rahul.verma@example.com\"]'`.
+
+Proposing an email or a meeting never sends anything: it creates an approval waiting for the
+owner. Until Milestone 5 the only sign of it is a line in the server window, for example
+`Approval #1 is waiting for owner 1: email to 2 recipient(s), 1 new, FORWARD.`
+
 ## Useful commands
 
 ```powershell
@@ -108,27 +135,36 @@ needs the date uses `core/clock.py`. Leave `FIXED_TODAY` empty when using Chiefl
 ## Project layout (so far)
 
 ```
-core/              settings (from environment / .env) and the clock
+core/
+  settings.py      settings (from environment / .env), including the guardrail limits
+  clock.py         the one place that knows today's date and time
+  sensitive.py     finds and hides passwords, one-time codes, bank and card details (rule R6)
+  payload.py       the fingerprint of exactly what the owner approves (rule R2)
 db/
   models.py        every database table
   session.py       database connections
-  migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly)
+  migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly, 0003 = approval checks)
   seed.py          the fake world, plus the seed report
   init/            SQL run once when the database container is first created
 integrations/
   mail.py, calendar.py, tasks.py            what Chiefly may do with each service (no delete, no send)
   fake_mail.py, fake_calendar.py, fake_tasks.py   fake versions stored in Postgres
   providers.py     picks fake or Google from PROVIDER_MODE
+  notifier.py      tells the owner about a new approval (a log line until Milestone 5)
 servers/
   common.py        helpers shared by the MCP servers (errors, untrusted-text wrapping, /health)
+  mail/server.py   Mail MCP server: search_emails, read_thread, label_email, create_draft,
+                   propose_send_email
+  calendar/server.py  Calendar MCP server: list_events, find_free_slots, add_private_block,
+                   propose_event
 tests/             pytest tests
 docs/              specification, build prompt, milestone notes, ShopAssist archive
 docker-compose.yml
 .env.example       every setting, documented (copy to .env)
 ```
 
-The Mail, Calendar, Tasks, People and Social MCP servers, the agent, the Telegram bot, the executor
-and the dashboard arrive in later milestones (see the build prompt).
+The Tasks, People and Social MCP servers, the agent, the Telegram bot, the executor and the
+dashboard arrive in later milestones (see the build prompt).
 
 ## Troubleshooting
 

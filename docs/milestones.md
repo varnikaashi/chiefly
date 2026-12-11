@@ -42,3 +42,45 @@ events and 10 tasks. It prints a report proving every required case is present.
 - **Only reserved example addresses.** Every fake address uses domains reserved for examples, so no
   real person can ever be emailed by mistake. A test checks this, and it caught one fake address
   that wasn't reserved.
+
+## Milestone 2: Mail and Calendar servers (11 Dec 2026)
+
+**What was built.** The first two of Chiefly's five MCP servers, the "toolboxes" the AI model will
+use. The Mail server can search the inbox, read a thread, put one of Chiefly's own labels on an
+email, save a draft, and *propose* sending a draft. The Calendar server can list events, find free
+slots, block private time, and *propose* a meeting with guests. Both run on the fake mailbox and
+calendar from Milestone 1. Proposing never sends anything: it creates an approval that waits for the
+owner. Until Milestone 5 the owner is "told" by a line in the server's log; from Milestone 5 it
+becomes a Telegram card with Approve, Edit and Reject buttons.
+
+**Why it was built this way.**
+
+- **The model can't send, by construction.** No tool sends an email or invites a guest. The most the
+  model can do is ask. This is the strongest defence against a malicious email talking the model
+  into something: even a fully fooled model can only create a request that the owner then reads.
+- **Rules are checked in code, not just asked for in the prompt.**
+  - *Only the last 30 days of email, never anything labelled private (R12).* Searching further back
+    is refused. A thread containing any private email is hidden completely. "Doesn't exist", "too
+    old", "private" and "belongs to someone else" all get the same message, so nothing leaks.
+  - *No passwords, one-time codes, bank or card details in a draft (R6).* A scanner refuses such a
+    draft, and checks again when it is proposed. When the model reads an email, those details are
+    already replaced by "[hidden]", so it never has a code it could copy.
+  - *Unknown recipients are highlighted (R3).* Anyone who wasn't in the thread and isn't a trusted
+    saved contact is recorded as a "NEW RECIPIENT". The approval card will show them in red. They
+    are flagged, not blocked, because the owner may really want to write to someone new.
+  - *Forwards are labelled (R4).* An email that passes a thread on to someone who wasn't in it, or
+    whose subject starts with "Fwd:", is recorded as a "FORWARD".
+  - *Sending limits (R7).* Proposing is refused once 20 emails were sent today or 5 in the last hour.
+    The executor will check again at send time.
+  - *Meetings with guests need approval (R8).* Blocking private time has no guest field at all;
+    anything with guests goes through `propose_event`. Nothing can delete or move an event.
+- **Approval of the exact content (R2).** Every approval stores a fingerprint (a SHA-256 hash) of the
+  exact recipients, subject, body and times. In Milestone 5 the executor recomputes it just before
+  sending; if anything changed, nothing is sent.
+- **Retries are safe.** Proposing the same draft twice returns the same approval, and the owner is
+  told once. The same goes for identical drafts, private blocks and meeting proposals. A test fires
+  5 identical requests at the same moment and checks that exactly one approval is created.
+- **Errors are sentences the model can act on**, e.g. "No free 480-minute slot between 10 am and
+  6 pm on 9 Dec 2026. Suggest a later date range or a shorter meeting."
+- **Every change is audit-logged**, in the same database transaction as the change itself.
+- **Limits live in settings**, not in the code, so they can be changed (and tested) in one place.

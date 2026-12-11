@@ -40,6 +40,16 @@ class Settings(BaseSettings):
     people_mcp_port: int = 8004
     social_mcp_port: int = 8005
 
+    # --- Guardrail limits (docs/BUILD_PROMPT.md Sections 9 and 10) ---
+    # Kept here, not written into the servers, so they can be changed (and tested)
+    # without touching code. The defaults are the numbers in the specification.
+    mail_days_back_max: int = 30  # rule R12: only the last 30 days of email
+    mail_search_results_max: int = 20
+    calendar_range_days_max: int = 31
+    free_slots_max: int = 5
+    emails_per_day_max: int = 20  # rule R7, counted per India-time day
+    emails_per_hour_max: int = 5  # rule R7
+
 
 @lru_cache
 def get_settings() -> Settings:
