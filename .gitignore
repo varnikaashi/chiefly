@@ -1,5 +1,7 @@
 .venv/
 .env
+# Any other env file (e.g. a backup copy holding keys). .env.example is not matched.
+*.env
 __pycache__/
 *.pyc
 .pytest_cache/

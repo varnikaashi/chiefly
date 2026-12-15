@@ -25,6 +25,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -421,18 +422,32 @@ class Message(Base):
 class Memory(Base):
     """Something Chiefly remembers about the owner, always with its source.
 
-    The `embedding` (pgvector) column is added in Milestone 3, once the
-    embedding model (and so the vector size) has been chosen.
+    `embedding` lets `recall` find memories by meaning. It is filled when the
+    memory is saved, or on the next recall if the embedding service was down.
+    `embedding_model` says which model and vector size made it ("voyage-4/1024"):
+    vectors from different models can't be compared, so after a change of model
+    old memories are embedded again. The vector column has no fixed size, so the
+    size comes from config (EMBEDDING_DIMENSIONS), not from the database.
     """
 
     __tablename__ = "memories"
-    __table_args__ = (CheckConstraint(one_of("kind", MEMORY_KINDS), name="kind_valid"),)
+    __table_args__ = (
+        CheckConstraint(one_of("kind", MEMORY_KINDS), name="kind_valid"),
+        CheckConstraint(
+            "(embedding IS NULL) = (embedding_model IS NULL)", name="embedding_has_model"
+        ),
+        # The same memory twice is kept once (this also makes retries safe). md5 keeps
+        # the index small even for long texts such as style examples (Milestone 9).
+        Index("uq_memories_owner_id_kind_text", "owner_id", "kind", text("md5(text)"), unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
     owner_id: Mapped[int] = owner_column()
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(200))  # e.g. "you said in Telegram, 10 Dec"
+    embedding: Mapped[list[float] | None] = mapped_column(Vector())
+    embedding_model: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 

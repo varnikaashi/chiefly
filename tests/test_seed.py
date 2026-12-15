@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import clock
-from db.models import Contact, FakeEvent, FakeMessage, FakeSent, FakeTask, Owner
+from db.models import Contact, FakeEvent, FakeMessage, FakeSent, FakeTask, Memory, Owner
 from db.seed import (
     PRIVATE_LABEL,
     build_events,
@@ -51,6 +51,7 @@ async def test_row_counts(seeded: AsyncSession) -> None:
     assert 190 <= await count(seeded, FakeMessage) <= 210  # "about 200"
     assert await count(seeded, FakeSent) == 50
     assert await count(seeded, FakeTask) == 10
+    assert await count(seeded, Memory) == 8
     assert 35 <= await count(seeded, FakeEvent) <= 45  # "about 40"
     assert await is_seeded(seeded)
 
