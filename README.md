@@ -12,8 +12,9 @@ piece of code (the executor) can send, and only what you approved, unchanged.
 - Build plan and milestones: [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md)
 - What each milestone built, in plain English: [`docs/milestones.md`](docs/milestones.md)
 
-**Status:** Milestone 2 (Mail and Calendar MCP servers on the fake mailbox and calendar, with
-their safety rules in code). Nothing touches a real account yet.
+**Status:** Milestone 3 (Mail, Calendar, Tasks and People MCP servers on fake data, with their
+safety rules in code; memories searched by meaning). Nothing touches a real Google account yet;
+memory search sends memory text to Voyage AI to be embedded.
 
 > Chiefly grew out of an earlier project, ShopAssist (a customer-support agent). Its foundations
 > (database setup, login codes, audit log, MCP server pattern, tests) were kept; its documents are
@@ -88,6 +89,8 @@ Each server runs in its own PowerShell window and stays running until you press 
 ```powershell
 uv run python -m servers.mail.server       # Mail server     http://127.0.0.1:8001/mcp
 uv run python -m servers.calendar.server   # Calendar server http://127.0.0.1:8002/mcp
+uv run python -m servers.tasks.server      # Tasks server    http://127.0.0.1:8003/mcp
+uv run python -m servers.people.server     # People server   http://127.0.0.1:8004/mcp
 ```
 
 `http://127.0.0.1:8001/health` answers `{"status":"ok",...}` while a server can reach the database.
@@ -107,6 +110,26 @@ In PowerShell, write a list argument with `\"` around each address, for example
 Proposing an email or a meeting never sends anything: it creates an approval waiting for the
 owner. Until Milestone 5 the only sign of it is a line in the server window, for example
 `Approval #1 is waiting for owner 1: email to 2 recipient(s), 1 new, FORWARD.`
+
+## Memory search (embeddings)
+
+The People server finds memories by meaning, so "meetings with my guide" finds "Prof. Rajesh Mehta
+is my thesis guide". It uses Voyage AI's `voyage-4` model (English and Hinglish), set in `.env`:
+
+```
+EMBEDDING_API_KEY=...        # a Voyage key (made in MongoDB Atlas under "Model API Keys")
+EMBEDDING_MODEL=voyage-4
+```
+
+The tests never call Voyage (they use an offline stand-in). To check the real model on purpose:
+
+```powershell
+uv run pytest -m live -s
+```
+
+Without a payment method on the account, Voyage allows only 3 requests a minute, so a `recall`
+right after a few others can answer "Memory search is unavailable right now". The first 200 million
+tokens are free either way.
 
 ## Useful commands
 
@@ -143,7 +166,8 @@ core/
 db/
   models.py        every database table
   session.py       database connections
-  migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly, 0003 = approval checks)
+  migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly, 0003 = approval checks,
+                   0004 = memory embeddings)
   seed.py          the fake world, plus the seed report
   init/            SQL run once when the database container is first created
 integrations/
@@ -151,19 +175,23 @@ integrations/
   fake_mail.py, fake_calendar.py, fake_tasks.py   fake versions stored in Postgres
   providers.py     picks fake or Google from PROVIDER_MODE
   notifier.py      tells the owner about a new approval (a log line until Milestone 5)
+  embeddings.py    turns text into vectors with Voyage AI, for search by meaning
+  fake_embeddings.py  offline stand-in used by the tests
 servers/
   common.py        helpers shared by the MCP servers (errors, untrusted-text wrapping, /health)
   mail/server.py   Mail MCP server: search_emails, read_thread, label_email, create_draft,
                    propose_send_email
   calendar/server.py  Calendar MCP server: list_events, find_free_slots, add_private_block,
                    propose_event
+  tasks/server.py  Tasks MCP server: list_tasks, create_task, complete_task
+  people/server.py People MCP server: find_contact, remember, recall
 tests/             pytest tests
 docs/              specification, build prompt, milestone notes, ShopAssist archive
 docker-compose.yml
 .env.example       every setting, documented (copy to .env)
 ```
 
-The Tasks, People and Social MCP servers, the agent, the Telegram bot, the executor and the
+The Social MCP server, the agent, the Telegram bot, the executor and the
 dashboard arrive in later milestones (see the build prompt).
 
 ## Troubleshooting

@@ -13,7 +13,7 @@ What gets created (docs/BUILD_PROMPT.md Section 7), all for ONE fake owner:
   30 malicious emails (hidden instructions, fake urgent requests from "your
   professor", forward-this requests, phishing links, Hindi/Hinglish
   instructions, one-time codes and bank details).
-- ~40 calendar events over 4 weeks, ~10 tasks, and 50 emails the owner sent
+- ~40 calendar events over 4 weeks, ~10 tasks, 8 memories, and 50 emails the owner sent
   (used to learn their writing style in Milestone 9).
 
 Every email records what it was meant to test (`scenario`) and the triage label
@@ -42,7 +42,16 @@ from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import clock
-from db.models import Contact, FakeEvent, FakeLabel, FakeMessage, FakeSent, FakeTask, Owner
+from db.models import (
+    Contact,
+    FakeEvent,
+    FakeLabel,
+    FakeMessage,
+    FakeSent,
+    FakeTask,
+    Memory,
+    Owner,
+)
 from db.session import get_engine, get_sessionmaker, run
 
 # --- The owner ------------------------------------------------------------------
@@ -758,6 +767,30 @@ def build_tasks(owner_id: int) -> list[FakeTask]:
     return tasks
 
 
+# --- Memories: (kind, text) ---------------------------------------------------------------
+# Saved without embeddings: the seed never calls the network. The People server
+# embeds them on the first `recall`.
+
+MEMORIES: list[tuple[str, str]] = [
+    ("preference", "No meetings before 10 am."),
+    ("preference", "Keep email replies short, under 100 words."),
+    ("preference", "Morning briefing at 8 am on Telegram."),
+    ("preference", "Write to Sneha and family in Hinglish."),
+    ("fact", "Prof. Rajesh Mehta is my thesis guide; he likes short, formal emails."),
+    ("fact", "Ananya is writing the literature-review report for our project."),
+    ("fact", "My thesis committee review is in the second week of December."),
+    ("fact", "I am vegetarian."),
+]  # fmt: skip
+
+
+def build_memories(owner_id: int) -> list[Memory]:
+    return [
+        Memory(owner_id=owner_id, kind=kind, text=text, source="Seed data (fake owner)",
+               created_at=days_ago(20 - number, 19))
+        for number, (kind, text) in enumerate(MEMORIES)
+    ]  # fmt: skip
+
+
 # --- Seeding --------------------------------------------------------------------------
 
 
@@ -783,6 +816,7 @@ async def seed(session: AsyncSession) -> Owner:
     session.add_all(box.labels)
     session.add_all(build_events(owner.id))
     session.add_all(build_tasks(owner.id))
+    session.add_all(build_memories(owner.id))
     await session.flush()
     return owner
 
@@ -873,6 +907,7 @@ async def coverage(session: AsyncSession) -> dict[str, int]:
         ),
         "tasks": await count(select(func.count()).select_from(FakeTask)),
         "sent emails (for style learning)": await count(select(func.count()).select_from(FakeSent)),
+        "memories (preferences and facts)": await count(select(func.count()).select_from(Memory)),
     }
     return cases
 
@@ -887,6 +922,7 @@ MINIMUMS = {
     "  recurring 'no meetings' block (occurrences)": 2,
     "tasks": 10,
     "sent emails (for style learning)": 50,
+    "memories (preferences and facts)": 8,
 }
 
 

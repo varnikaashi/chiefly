@@ -132,3 +132,38 @@ def describe(kinds: list[str]) -> str:
     if len(kinds) <= 1:
         return "".join(kinds)
     return ", ".join(kinds[:-1]) + " and " + kinds[-1]
+
+
+# --- Memories only: health and money details -----------------------------------------
+# Chiefly must never remember these (BUILD_PROMPT Section 14), even when they are not
+# a code or an account number. Drafts may mention them (an email about a fee is
+# fine), so these are checked only by the People server's `remember`.
+
+_PRIVATE_TOPICS = (
+    (
+        "health details",
+        re.compile(
+            r"\b(?:diagnos\w*|medicines?|medication\w*|prescri\w*|therap\w*|illness\w*|"
+            r"diseases?|disorders?|blood (?:pressure|sugar|group|test)|diabet\w*|asthma|"
+            r"depress\w*|anxiety|pregnan\w*|surgery|surgeries|hospitali[sz]\w*|"
+            r"allerg\w*|symptoms?|cancer|hiv|covid|fever|migraines?|injur\w*|"
+            r"bimaar\w*|beemar\w*|dawai|dawa)\b|बीमार|दवा|इलाज",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "money details",
+        re.compile(
+            r"₹\s?\d|\b(?:rs\.?|inr)\s?\d|\b\d[\d,]*\s?(?:rupees|lakhs?|crores?|k? ?inr)\b|"
+            r"\b(?:salary|salaries|stipend|income|loans?|debts?|emis?|credit score|"
+            r"bank balance|net worth|savings|investments?|tax(?:es)?|paisa|paise|"
+            r"tankhwah|udhaar|karz)\b|तनख्वाह|उधार|कर्ज",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def find_private_topics(text: str) -> list[str]:
+    """Health or money details in `text`, for memories only (empty list if none)."""
+    return [kind for kind, pattern in _PRIVATE_TOPICS if pattern.search(text)]

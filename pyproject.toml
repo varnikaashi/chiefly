@@ -73,3 +73,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
+# Live tests call real outside services; run them on purpose with: uv run pytest -m live
+addopts = "-m 'not live'"
+markers = ["live: calls a real outside service (needs the internet and keys in .env)"]

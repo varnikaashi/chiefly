@@ -10,6 +10,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +50,26 @@ class Settings(BaseSettings):
     free_slots_max: int = 5
     emails_per_day_max: int = 20  # rule R7, counted per India-time day
     emails_per_hour_max: int = 5  # rule R7
+
+    # --- Embeddings: memories are searched by meaning (Milestone 3) ---
+    # "voyage" calls the Voyage AI API; "fake" is an offline stand-in for tests and
+    # AgentCI (it matches shared words, not meaning).
+    embedding_provider: Literal["voyage", "fake"] = "voyage"
+    embedding_api_key: SecretStr | None = None
+    embedding_model: str | None = None  # e.g. voyage-4
+    # Keys made in MongoDB Atlas ("Model API Keys") use this address; keys made on
+    # voyageai.com use https://api.voyageai.com/v1/embeddings instead.
+    embedding_url: str = "https://ai.mongodb.com/v1/embeddings"
+    embedding_dimensions: int = 1024  # voyage-4 also offers 256, 512 and 2048
+    embedding_timeout_seconds: float = 30.0
+
+    # --- Memory ---
+    recall_results_max: int = 5
+    # How alike (0 to 1) a memory must be to the question to count as relevant.
+    # Tuned on voyage-4 (see tests/test_embeddings_live.py): related questions scored
+    # 0.27 to 0.66, unrelated ones 0.20 or less.
+    recall_min_similarity: float = 0.25
+    tasks_list_max: int = 50
 
 
 @lru_cache

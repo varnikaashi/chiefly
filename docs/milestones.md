@@ -84,3 +84,39 @@ becomes a Telegram card with Approve, Edit and Reject buttons.
   6 pm on 9 Dec 2026. Suggest a later date range or a shorter meeting."
 - **Every change is audit-logged**, in the same database transaction as the change itself.
 - **Limits live in settings**, not in the code, so they can be changed (and tested) in one place.
+
+## Milestone 3: Tasks and People servers, memory search (15 Dec 2026)
+
+**What was built.** The third and fourth MCP servers. The Tasks server lists, adds and completes
+tasks on the (fake) Google Tasks list. The People server looks up saved contacts, saves things the
+owner wants remembered ("No meetings before 10 am"), and recalls them later by *meaning*, not by
+matching words. Recall works through embeddings: Voyage AI's `voyage-4` model turns each memory into
+a list of 1,024 numbers. Texts with similar meaning get similar numbers, in English and Hinglish
+alike. The fake owner now starts with 8 memories.
+
+**Why it was built this way.**
+
+- **Some things are never remembered, enforced in code.** `remember` refuses passwords, one-time
+  codes, bank and card numbers (the same scanner that guards drafts), and also health and money
+  details ("I take medicine for asthma", "my stipend is ₹25,000"). The model is told it was not
+  saved, so it can tell the owner.
+- **Every memory says where it came from** ("Saved from a chat with Chiefly on 3 Dec 2026"), so the
+  owner can always see why Chiefly believes something. The memory text itself is kept out of the
+  audit log, which only records that a memory was saved.
+- **Recall only returns relevant memories**: at most 5, only the owner's own, and only those close
+  enough in meaning (a similarity of at least 0.25 out of 1). That number was measured on the real
+  model: related questions scored 0.27 to 0.66, unrelated ones 0.20 or less. A question like "what
+  is the capital of France?" returns nothing rather than 5 random memories.
+- **Memory keeps working when the embedding service doesn't.** If Voyage is down when something is
+  remembered, the memory is still saved and gets its numbers on the next recall. Each memory also
+  records which model made its numbers. Numbers from different models can't be compared, so after a
+  change of model the old memories are re-embedded automatically.
+- **Contacts are never guessed.** `find_contact` searches only saved contacts (by name, email or
+  relationship, so "thesis guide" finds Prof. Mehta). If nobody matches, it tells the model to ask
+  the owner for the address. Untrusted contacts come with a warning.
+- **Tasks are never deleted** (there is no delete function anywhere), due dates in the past are
+  refused as probable mistakes, and adding the same task twice keeps one. Task text can come from
+  emails, so it is marked as untrusted data, like email bodies.
+- **Tests don't depend on the internet.** They use an offline stand-in for the embedding model. One
+  extra "live" test, run on purpose with `uv run pytest -m live`, checks the real model: English,
+  paraphrased and Hinglish questions all find the right memory.

@@ -12,7 +12,7 @@
 
 | Decision | Needed at | Your choice |
 |---|---|---|
-| Embedding model (must handle English and Hinglish) | Milestone 3 | `<<to decide>>` |
+| Embedding model (must handle English and Hinglish) | Milestone 3 | Voyage AI `voyage-4` (1024 dimensions), key from MongoDB Atlas (decided 11 Dec 2026) |
 | LLM provider | Milestone 4 | `<<to decide>>` |
 | Main model (tool use, drafting, Hinglish) | Milestone 4 | `<<to decide>>` |
 | Cheap model (triage labels, injection check) | Milestone 4 | `<<to decide>>` |
