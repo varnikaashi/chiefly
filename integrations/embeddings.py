@@ -16,6 +16,7 @@ from typing import Literal, Protocol
 
 import httpx
 
+from core.ratelimit import MinuteLimiter
 from core.settings import Settings, get_settings
 
 # "document" for text being stored, "query" for a question searching it. Voyage
@@ -24,15 +25,16 @@ EmbeddingKind = Literal["document", "query"]
 
 # Voyage accepts up to 1,000 texts per request.
 BATCH_SIZE = 1000
-RETRY_WAITS_SECONDS = (2.0, 8.0)  # after the 1st and 2nd failed attempt
-# "Too many requests" (429): limits are per minute (only 3 a minute on the free tier),
-# so a few seconds is not enough.
-RATE_LIMIT_WAITS_SECONDS = (10.0, 25.0)
-RETRY_AFTER_MAX_SECONDS = 25.0
+# One retry, only for a server error or a dropped connection.
+RETRY_WAIT_SECONDS = 2.0
 
 
 class EmbeddingError(RuntimeError):
     """Embedding failed. The message is a plain sentence safe to show the model."""
+
+
+class EmbeddingBusy(EmbeddingError):
+    """The per-minute request limit is used up (ours or Voyage's). Nothing was sent."""
 
 
 class Embedder(Protocol):
@@ -45,13 +47,23 @@ class Embedder(Protocol):
         """
         ...
 
+    def free_requests(self) -> int:
+        """How many requests could be sent right now without passing the limit."""
+        ...
+
     async def embed(self, texts: list[str], kind: EmbeddingKind) -> list[list[float]]:
-        """One vector per text, in the same order. Raises EmbeddingError."""
+        """One vector per text, in the same order. Raises EmbeddingError (or EmbeddingBusy)."""
         ...
 
 
 class VoyageEmbedder:
-    """The Voyage AI embeddings API (directly, or through MongoDB Atlas)."""
+    """The Voyage AI embeddings API (directly, or through MongoDB Atlas).
+
+    Never sends more than EMBEDDING_REQUESTS_PER_MINUTE requests (3 on the free
+    tier). When they are used up it raises EmbeddingBusy at once instead of
+    waiting, so the owner never waits on memory search; the caller carries on
+    without it. A "too many requests" answer from Voyage is not retried either.
+    """
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         if settings.embedding_api_key is None or not settings.embedding_api_key.get_secret_value():
@@ -63,10 +75,14 @@ class VoyageEmbedder:
         self._dimensions = settings.embedding_dimensions
         self._url = settings.embedding_url
         self._client = client or httpx.AsyncClient(timeout=settings.embedding_timeout_seconds)
+        self._limiter = MinuteLimiter(settings.embedding_requests_per_minute)
 
     @property
     def model(self) -> str:
         return f"{self._name}/{self._dimensions}"
+
+    def free_requests(self) -> int:
+        return self._limiter.free_slots()
 
     async def embed(self, texts: list[str], kind: EmbeddingKind) -> list[list[float]]:
         vectors: list[list[float]] = []
@@ -84,33 +100,26 @@ class VoyageEmbedder:
             "output_dimension": self._dimensions,
         }
         headers = {"Authorization": f"Bearer {self._key.get_secret_value()}"}
-        for attempt in range(len(RETRY_WAITS_SECONDS) + 1):
+        for attempt in range(2):
+            if not self._limiter.try_acquire():
+                raise EmbeddingBusy(BUSY)
             try:
                 response = await self._client.post(self._url, json=body, headers=headers)
             except httpx.TransportError:
-                response = None  # timeout or no connection: worth retrying
+                response = None  # timeout or no connection: worth one retry
             if response is not None and response.status_code == 200:
                 return _vectors(response.json(), len(texts))
+            if response is not None and response.status_code == 429:
+                self._limiter.fill()  # Voyage says stop: send nothing more this minute
+                raise EmbeddingBusy(BUSY)
             if response is not None and response.status_code in (400, 401, 403):
                 raise EmbeddingError(_not_retryable(response.status_code))
-            if attempt == len(RETRY_WAITS_SECONDS):
-                break
-            await asyncio.sleep(_wait(response, attempt))
-        raise EmbeddingError(
-            "The embedding service is busy or unreachable right now. Try again in a minute."
-        )
+            if attempt == 0:
+                await asyncio.sleep(RETRY_WAIT_SECONDS)
+        raise EmbeddingError("The embedding service is unreachable right now.")
 
 
-def _wait(response: httpx.Response | None, attempt: int) -> float:
-    """How long to wait before retrying: the service's Retry-After if it gave one."""
-    if response is not None:
-        try:
-            return min(float(response.headers.get("retry-after", "")), RETRY_AFTER_MAX_SECONDS)
-        except ValueError:
-            pass
-        if response.status_code == 429:
-            return RATE_LIMIT_WAITS_SECONDS[attempt]
-    return RETRY_WAITS_SECONDS[attempt]
+BUSY = "The free limit of memory searches per minute is used up."
 
 
 def _not_retryable(status: int) -> str:

@@ -1,0 +1,33 @@
+# Chiefly agent configuration: models, prompt version and limits.
+#
+# Nothing here is secret (keys live in .env). Model names, prices and limits are
+# kept here, not in code, so AgentCI can swap them and compare runs.
+# LLM_MODEL and LLM_CHEAP_MODEL in .env, if filled in, override the model names.
+
+provider: gemini            # the only provider built so far (agent/llm.py)
+main_model: gemini-3.8-flash          # chat, tool use, drafting, Hinglish
+cheap_model: gemini-3.1-flash-lite    # triage labels (Milestone 8), injection check (Milestone 10)
+thinking_level: low         # gemini-3.8-flash: low, medium or high. Low keeps replies fast.
+prompt_version: system_v1   # prompts/system_v1.md
+
+# Price per million tokens in US dollars, used to track cost.
+# 0 on the Gemini free tier. Paid prices checked on 18 Dec 2026, for reference:
+#   gemini-3.8-flash: $0.75 input / $3.75 output (from 1 Jan 2027: $1.50 / $7.50)
+#   gemini-3.1-flash-lite: $0.25 input / $1.50 output
+prices_usd_per_million:
+  gemini-3.8-flash: {input: 0.0, output: 0.0}
+  gemini-3.1-flash-lite: {input: 0.0, output: 0.0}
+usd_to_inr: 90.0            # only used to show costs in rupees; update now and then
+
+limits:
+  model_calls_per_message: 8
+  identical_tool_calls: 3        # the same tool with the same arguments: a loop, stop
+  cost_cap_per_message_inr: 5.0
+  model_timeout_seconds: 30
+  model_retries: 2
+  # Our own brake, kept under Gemini's free-tier limits (shown at aistudio.google.com/rate-limit).
+  model_requests_per_minute: 8
+  tool_result_max_chars: 12000   # longer tool results are cut before the model reads them
+  history_messages: 20           # earlier messages in the chat that the model sees
+  new_conversation_after_hours: 12
+  preferences_in_prompt: 20      # preferences are always given to the model (no search needed)

@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from core.settings import Settings
-from integrations.embeddings import EmbeddingError, VoyageEmbedder
+from integrations.embeddings import EmbeddingBusy, EmbeddingError, VoyageEmbedder
 from integrations.fake_embeddings import FakeEmbedder
 
 FAKE_KEY = "test-key-not-real"
@@ -70,27 +70,6 @@ async def test_model_name_includes_the_vector_size() -> None:
     assert voyage(lambda request: answer([])).model == "voyage-4/1024"
 
 
-async def test_retries_when_busy_then_succeeds() -> None:
-    attempts = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        attempts.append(1)
-        if len(attempts) < 3:
-            return httpx.Response(429, json={"detail": "Rate limit"}, headers={"retry-after": "3"})
-        return answer(["x"])
-
-    assert len(await voyage(handler).embed(["x"], "query")) == 1
-    assert len(attempts) == 3
-
-
-async def test_gives_up_after_three_attempts_with_a_plain_sentence() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503)
-
-    with pytest.raises(EmbeddingError, match="busy or unreachable"):
-        await voyage(handler).embed(["x"], "query")
-
-
 async def test_a_refused_key_is_not_retried_and_never_echoed() -> None:
     attempts = []
 
@@ -136,18 +115,45 @@ async def test_fake_embedder_puts_shared_words_close_together() -> None:
     assert cosine(a, b) > 0.5 > cosine(a, c)
 
 
-async def test_rate_limit_waits_longer_than_other_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    waits: list[float] = []
-
-    async def record(seconds: float) -> None:
-        waits.append(seconds)
-
-    monkeypatch.setattr("integrations.embeddings.asyncio.sleep", record)
-    statuses = iter([429, 429, 200])
+async def test_too_many_requests_is_not_retried_and_stops_sending() -> None:
+    attempts = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        status = next(statuses)
-        return answer(["x"]) if status == 200 else httpx.Response(status)
+        attempts.append(1)
+        return httpx.Response(429, json={"detail": "Rate limit"})
 
-    await voyage(handler).embed(["x"], "query")
-    assert waits == [10.0, 25.0]
+    embedder = voyage(handler)
+    with pytest.raises(EmbeddingBusy):
+        await embedder.embed(["x"], "query")
+    assert len(attempts) == 1
+    assert embedder.free_requests() == 0  # nothing more is sent this minute
+    with pytest.raises(EmbeddingBusy):
+        await embedder.embed(["y"], "query")
+    assert len(attempts) == 1
+
+
+async def test_never_more_than_three_requests_a_minute() -> None:
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(1)
+        return answer(json.loads(request.content)["input"])
+
+    embedder = voyage(handler)
+    for _ in range(3):
+        await embedder.embed(["x"], "query")
+    with pytest.raises(EmbeddingBusy):  # at once, without waiting
+        await embedder.embed(["x"], "query")
+    assert len(attempts) == 3
+
+
+async def test_a_server_error_is_retried_once_then_reported() -> None:
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(1)
+        return httpx.Response(503)
+
+    with pytest.raises(EmbeddingError, match="unreachable"):
+        await voyage(handler).embed(["x"], "query")
+    assert len(attempts) == 2

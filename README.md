@@ -12,9 +12,9 @@ piece of code (the executor) can send, and only what you approved, unchanged.
 - Build plan and milestones: [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md)
 - What each milestone built, in plain English: [`docs/milestones.md`](docs/milestones.md)
 
-**Status:** Milestone 3 (Mail, Calendar, Tasks and People MCP servers on fake data, with their
-safety rules in code; memories searched by meaning). Nothing touches a real Google account yet;
-memory search sends memory text to Voyage AI to be embedded.
+**Status:** Milestone 4 (chat with Chiefly in Telegram about the fake mailbox, calendar, tasks and
+contacts; the AI model is Google Gemini on the free tier; only the linked chat is answered).
+Nothing touches a real Google account yet. Messages are sent to Gemini, and memory text to Voyage AI.
 
 > Chiefly grew out of an earlier project, ShopAssist (a customer-support agent). Its foundations
 > (database setup, login codes, audit log, MCP server pattern, tests) were kept; its documents are
@@ -93,6 +93,8 @@ uv run python -m servers.tasks.server      # Tasks server    http://127.0.0.1:80
 uv run python -m servers.people.server     # People server   http://127.0.0.1:8004/mcp
 ```
 
+Or all four in one window: `uv run python -m servers.all`.
+
 `http://127.0.0.1:8001/health` answers `{"status":"ok",...}` while a server can reach the database.
 
 To try the tools by hand, use the [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
@@ -111,6 +113,33 @@ Proposing an email or a meeting never sends anything: it creates an approval wai
 owner. Until Milestone 5 the only sign of it is a line in the server window, for example
 `Approval #1 is waiting for owner 1: email to 2 recipient(s), 1 new, FORWARD.`
 
+## Talking to Chiefly in Telegram
+
+Needs `LLM_API_KEY` (a free Gemini key) and `TELEGRAM_BOT_TOKEN` in `.env`. Use two PowerShell windows:
+
+```powershell
+uv run python -m servers.all    # window 1: the four MCP servers (ports 8001 to 8004)
+uv run python -m bot.main       # window 2: the Telegram bot and the agent
+```
+
+The first time, link your Telegram chat (in a third window):
+
+```powershell
+uv run python -m bot.link
+```
+
+Open the printed `https://t.me/...?start=...` link and press **Start**. The link works once, for 10
+minutes. From then on Chiefly answers only that chat; messages from anyone else get no reply and
+are written to the audit log.
+
+Models, the prompt version and the limits (8 model calls per message, 30-second timeout, and so on)
+are in `configs/agent.yaml`. Every model call's tokens, cost and time are saved in the `llm_calls`
+table:
+
+```powershell
+docker compose exec db psql -U chiefly -d chiefly -c "SELECT created_at, model, input_tokens, output_tokens, duration_ms, outcome FROM llm_calls ORDER BY id DESC LIMIT 10;"
+```
+
 ## Memory search (embeddings)
 
 The People server finds memories by meaning, so "meetings with my guide" finds "Prof. Rajesh Mehta
@@ -127,9 +156,10 @@ The tests never call Voyage (they use an offline stand-in). To check the real mo
 uv run pytest -m live -s
 ```
 
-Without a payment method on the account, Voyage allows only 3 requests a minute, so a `recall`
-right after a few others can answer "Memory search is unavailable right now". The first 200 million
-tokens are free either way.
+Without a payment method on the account, Voyage allows only 3 requests a minute. Chiefly never
+sends more: your preferences are given to the model directly (no search), `recall` is used only when
+the model needs it, the same question within 10 minutes is answered from a cache, and when the limit
+is used up Chiefly carries on without memories instead of waiting.
 
 ## Useful commands
 
@@ -167,9 +197,23 @@ db/
   models.py        every database table
   session.py       database connections
   migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly, 0003 = approval checks,
-                   0004 = memory embeddings)
+                   0004 = memory embeddings, 0005 = model call records)
   seed.py          the fake world, plus the seed report
   init/            SQL run once when the database container is first created
+agent/
+  loop.py          the agent loop (hand-written): model, tools, limits, cost records
+  llm.py           the AI model interface and the Gemini version
+  mcp_client.py    connects to the MCP servers; hides owner_id from the model
+  context.py       system prompt (with preferences) and chat history
+  config.py        reads configs/agent.yaml
+  fake_llm.py      a scripted pretend model for tests (and AgentCI)
+bot/
+  main.py          the Telegram bot (long polling)
+  handlers.py      what each update does; only the linked chat is answered
+  access.py        linking tokens; ignored chats go to the audit log
+  link.py          prints the one-time link for the owner's chat
+configs/agent.yaml models, prompt version and limits
+prompts/           the system prompt (versioned files)
 integrations/
   mail.py, calendar.py, tasks.py            what Chiefly may do with each service (no delete, no send)
   fake_mail.py, fake_calendar.py, fake_tasks.py   fake versions stored in Postgres
@@ -185,13 +229,14 @@ servers/
                    propose_event
   tasks/server.py  Tasks MCP server: list_tasks, create_task, complete_task
   people/server.py People MCP server: find_contact, remember, recall
+  all.py           runs all four servers in one window
 tests/             pytest tests
 docs/              specification, build prompt, milestone notes, ShopAssist archive
 docker-compose.yml
 .env.example       every setting, documented (copy to .env)
 ```
 
-The Social MCP server, the agent, the Telegram bot, the executor and the
+The Social MCP server, the executor (approval cards and sending), scheduled jobs and the
 dashboard arrive in later milestones (see the build prompt).
 
 ## Troubleshooting

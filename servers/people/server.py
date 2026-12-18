@@ -22,7 +22,10 @@ is saved, the memory is still saved and gets its vector on the next recall.
 Run it:  uv run python -m servers.people.server   (serves http://127.0.0.1:8004/mcp)
 """
 
+import contextlib
 import re
+import time
+from collections import OrderedDict
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -37,7 +40,7 @@ from core.sensitive import describe, find_private_topics, find_sensitive
 from core.settings import get_settings
 from db.models import Contact, Memory
 from db.session import get_sessionmaker
-from integrations.embeddings import Embedder, EmbeddingError, get_embedder
+from integrations.embeddings import Embedder, EmbeddingBusy, EmbeddingError, get_embedder
 from servers.common import (
     ChieflyMCP,
     OwnerId,
@@ -262,27 +265,113 @@ async def embed_missing(
             )
 
 
+class RecallCache:
+    """Recent recall answers and question vectors, kept in this server's memory.
+
+    Voyage's free tier allows only 3 requests a minute, so the same question asked
+    again within RECALL_CACHE_MINUTES is answered from here. An answer is reused
+    only while the owner's memories are unchanged (same count, same newest, same
+    number embedded), so saving or deleting a memory makes the next recall fresh.
+    """
+
+    VECTORS_KEPT = 256
+
+    def __init__(self, minutes: int) -> None:
+        self._seconds = minutes * 60
+        self._answers: dict[tuple[int, str], tuple[float, tuple[int, ...], RecallResult]] = {}
+        self._vectors: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
+
+    def answer(self, owner_id: int, question: str, state: tuple[int, ...]) -> RecallResult | None:
+        found = self._answers.get((owner_id, question))
+        if found is None:
+            return None
+        expires, saved_state, result = found
+        if time.monotonic() > expires or saved_state != state:
+            del self._answers[(owner_id, question)]
+            return None
+        return result
+
+    def keep_answer(
+        self, owner_id: int, question: str, state: tuple[int, ...], result: RecallResult
+    ) -> None:
+        self._answers[(owner_id, question)] = (time.monotonic() + self._seconds, state, result)
+
+    def vector(self, model: str, question: str) -> list[float] | None:
+        vector = self._vectors.get((model, question))
+        if vector is not None:
+            self._vectors.move_to_end((model, question))
+        return vector
+
+    def keep_vector(self, model: str, question: str, vector: list[float]) -> None:
+        self._vectors[(model, question)] = vector
+        while len(self._vectors) > self.VECTORS_KEPT:
+            self._vectors.popitem(last=False)
+
+
+async def memory_state(
+    sessions: async_sessionmaker[AsyncSession], owner_id: int, model: str
+) -> tuple[int, ...]:
+    """(how many memories, the newest ID, how many have a vector from `model`)."""
+    async with sessions() as session:
+        row = (
+            await session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.max(Memory.id), 0),
+                    func.count().filter(Memory.embedding_model == model),
+                ).where(Memory.owner_id == owner_id)
+            )
+        ).one()
+    return (int(row[0]), int(row[1]), int(row[2]))
+
+
+def without_memories(reason: str) -> RecallResult:
+    """A normal (not error) answer: the agent carries on without memories."""
+    return RecallResult(
+        memories=[],
+        message=f"{reason} Carry on without memories; mention it only if it really matters.",
+    )
+
+
 async def recall(
     sessions: async_sessionmaker[AsyncSession],
     embedder: Embedder | None,
+    cache: RecallCache,
     owner_id: int,
     question: str,
 ) -> RecallResult:
     settings = get_settings()
+    question = tidy(question)
+    key = question.lower()  # "Meetings" and "meetings" are the same question
     async with sessions() as session:
         await get_owner(session, owner_id)
     if embedder is None:
-        raise ToolError(
-            "Memory search is not set up (no embedding model configured). "
-            "Carry on without memories and tell the owner."
-        )
-    try:
-        await embed_missing(sessions, embedder, owner_id)
-        query = (await embedder.embed([tidy(question)], "query"))[0]
-    except EmbeddingError as error:
-        raise ToolError(
-            f"Memory search is unavailable right now: {error} Carry on without memories."
-        ) from None
+        return without_memories("Memory search is not set up (no embedding model configured).")
+
+    state = await memory_state(sessions, owner_id, embedder.model)
+    cached = cache.answer(owner_id, key, state)
+    if cached is not None:
+        return cached
+
+    query = cache.vector(embedder.model, key)
+    # Memories saved while Voyage was busy have no vector yet. Fill them in only when a
+    # request can be spared, keeping one for the question itself if it isn't cached.
+    needed_for_query = 1 if query is None else 0
+    if state[2] < state[0] and embedder.free_requests() > needed_for_query:
+        with contextlib.suppress(EmbeddingError):  # then search those that have vectors
+            await embed_missing(sessions, embedder, owner_id)
+        state = await memory_state(sessions, owner_id, embedder.model)
+    if query is None:
+        try:
+            query = (await embedder.embed([question], "query"))[0]
+        except EmbeddingBusy:
+            return without_memories(
+                "Memory search is busy right now (the free limit of searches per minute is "
+                "used up)."
+            )
+        except EmbeddingError:
+            return without_memories("Memory search is unavailable right now.")
+        cache.keep_vector(embedder.model, key, query)
 
     distance = Memory.embedding.cosine_distance(query)
     async with sessions() as session:
@@ -306,7 +395,9 @@ async def recall(
             f"{len(memories)} relevant memory(ies), closest in meaning first. Use them only "
             "if they really apply; never present a memory as more certain than it is."
         )
-    return RecallResult(memories=memories, message=message)
+    result = RecallResult(memories=memories, message=message)
+    cache.keep_answer(owner_id, key, state, result)
+    return result
 
 
 # --- The MCP server -----------------------------------------------------------------
@@ -327,6 +418,7 @@ def build_server(
     """Create the People server. Tests pass their own `sessions` and a fake `embedder`."""
     sessions = sessions or get_sessionmaker()
     embedder = embedder or default_embedder()
+    cache = RecallCache(get_settings().recall_cache_minutes)
     mcp = ChieflyMCP(
         name="chiefly-people",
         version="1",
@@ -396,7 +488,7 @@ def build_server(
             Field(min_length=2, max_length=300, description="e.g. 'meetings with my guide'."),
         ],
     ) -> RecallResult:
-        return await recall(sessions, embedder, owner_id, question)
+        return await recall(sessions, embedder, cache, owner_id, question)
 
     add_health_route(mcp, sessions)
     return mcp

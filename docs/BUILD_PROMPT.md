@@ -13,9 +13,9 @@
 | Decision | Needed at | Your choice |
 |---|---|---|
 | Embedding model (must handle English and Hinglish) | Milestone 3 | Voyage AI `voyage-4` (1024 dimensions), key from MongoDB Atlas (decided 11 Dec 2026) |
-| LLM provider | Milestone 4 | `<<to decide>>` |
-| Main model (tool use, drafting, Hinglish) | Milestone 4 | `<<to decide>>` |
-| Cheap model (triage labels, injection check) | Milestone 4 | `<<to decide>>` |
+| LLM provider | Milestone 4 | Google Gemini API, free tier (no card); decided 18 Dec 2026. Free-tier data may be used by Google: revisit before Milestone 6 |
+| Main model (tool use, drafting, Hinglish) | Milestone 4 | `gemini-3.8-flash` |
+| Cheap model (triage labels, injection check) | Milestone 4 | `gemini-3.1-flash-lite` |
 | Google account to connect (main, or a second test account) | Milestone 6 | `<<to decide>>` |
 | LinkedIn posting: keep or drop | Milestone 11 | `<<to decide>>` |
 | Always-on hosting | Milestone 12 | `<<to decide>>` |

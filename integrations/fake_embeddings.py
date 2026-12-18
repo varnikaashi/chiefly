@@ -24,6 +24,9 @@ class FakeEmbedder:
     def model(self) -> str:
         return f"fake/{self._dimensions}"
 
+    def free_requests(self) -> int:
+        return 1_000_000  # no limit offline
+
     async def embed(self, texts: list[str], kind: EmbeddingKind) -> list[list[float]]:
         self.calls += 1
         return [self._vector(text) for text in texts]
