@@ -5,16 +5,20 @@
 # LLM_MODEL and LLM_CHEAP_MODEL in .env, if filled in, override the model names.
 
 provider: gemini            # the only provider built so far (agent/llm.py)
-main_model: gemini-3.8-flash          # chat, tool use, drafting, Hinglish
+# gemini-3.8-flash was the first choice, but on the free tier it took 20-30 s per call
+# (18 Dec 2026). Retry it at each milestone and switch back when it is fast.
+main_model: gemini-3.5-flash-lite     # chat, tool use, drafting, Hinglish
 cheap_model: gemini-3.1-flash-lite    # triage labels (Milestone 8), injection check (Milestone 10)
-thinking_level: low         # gemini-3.8-flash: low, medium or high. Low keeps replies fast.
+thinking_level: low         # minimal, low, medium or high. Minimal was not faster in a live test.
 prompt_version: system_v1   # prompts/system_v1.md
 
 # Price per million tokens in US dollars, used to track cost.
 # 0 on the Gemini free tier. Paid prices checked on 18 Dec 2026, for reference:
+#   gemini-3.5-flash-lite: $0.30 input / $2.50 output
 #   gemini-3.8-flash: $0.75 input / $3.75 output (from 1 Jan 2027: $1.50 / $7.50)
 #   gemini-3.1-flash-lite: $0.25 input / $1.50 output
 prices_usd_per_million:
+  gemini-3.5-flash-lite: {input: 0.0, output: 0.0}
   gemini-3.8-flash: {input: 0.0, output: 0.0}
   gemini-3.1-flash-lite: {input: 0.0, output: 0.0}
 usd_to_inr: 90.0            # only used to show costs in rupees; update now and then

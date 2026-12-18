@@ -39,7 +39,7 @@ class AgentConfig(BaseModel):
     provider: Literal["gemini"]
     main_model: str
     cheap_model: str
-    thinking_level: Literal["low", "medium", "high"]
+    thinking_level: Literal["minimal", "low", "medium", "high"]
     prompt_version: str = Field(pattern=r"^[a-z0-9_]+$")
     prices_usd_per_million: dict[str, Price]
     usd_to_inr: float = Field(gt=0)

@@ -62,7 +62,7 @@ async def test_lists_open_tasks_soonest_first(tasks: Caller) -> None:
     assert len(result["tasks"]) == 8  # 10 seeded, 2 done
     first = result["tasks"][0]
     assert "Renew library books" in first["title"]
-    assert first["due"] == "2 Dec 2026" and first["overdue"] is True
+    assert first["due"] == "Wed 2 Dec 2026" and first["overdue"] is True
     assert "Register for the placement drive" in result["tasks"][1]["title"]
     assert result["tasks"][-1]["due"] is None  # no due date: last
     assert "1 overdue" in result["message"]
@@ -91,8 +91,8 @@ async def test_create_task_and_audit(tasks: Caller) -> None:
     result = await tasks.ok(
         "create_task", title="Submit the scholarship form", due="2026-12-15", notes="From email"
     )
-    assert result["task"]["due"] == "15 Dec 2026"
-    assert "Task added, due 15 Dec 2026" in result["message"]
+    assert result["task"]["due"] == "Tue 15 Dec 2026"
+    assert "Task added, due Tue 15 Dec 2026" in result["message"]
     task_id = result["task"]["task_id"]
     assert await tasks.count(AuditLog, action="task_created", target=f"task:{task_id}") == 1
     listed = await tasks.ok("list_tasks")
@@ -109,7 +109,7 @@ async def test_creating_the_same_task_twice_keeps_one(tasks: Caller) -> None:
 
 async def test_due_date_in_the_past_is_refused(tasks: Caller) -> None:
     message = await tasks.error("create_task", title="Pay fee", due="2025-12-10")
-    assert "10 Dec 2025 is in the past (today is 3 Dec 2026)" in message
+    assert "Wed 10 Dec 2025 is in the past (today is Thu 3 Dec 2026)" in message
     assert await tasks.count(FakeTask, title="Pay fee") == 0
 
 

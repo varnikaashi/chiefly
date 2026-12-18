@@ -124,7 +124,7 @@ alike. The fake owner now starts with 8 memories.
 ## Milestone 4: The agent loop and the Telegram bot (18 Dec 2026)
 
 **What was built.** Chiefly can now be talked to. A Telegram bot receives the owner's messages and
-hands each one to the agent loop. The loop calls the AI model (Google Gemini, `gemini-3.8-flash`,
+hands each one to the agent loop. The loop calls the AI model (Google Gemini, `gemini-3.5-flash-lite`,
 on the free tier) with the tools of the four MCP servers, runs the tools the model asks for, and
 repeats until the model answers in words. A one-time link connects the owner's Telegram chat;
 every other chat is ignored. All four servers can now run in one window.
@@ -152,6 +152,14 @@ every other chat is ignored. All four servers can now run in one window.
   models attach "thought signatures" to tool calls that must be sent back exactly, and Google's
   SDK handles this. The model sits behind a small interface, so a scripted fake replaces it in
   tests and the provider can change by config.
+- **What the live tests showed, and what changed because of them.** The first-choice model,
+  `gemini-3.8-flash`, took 20 to 30 seconds per call on the free tier, so the owner chose
+  `gemini-3.5-flash-lite` (replies in about 10 seconds) and the bigger model will be retried
+  later. The model answered an English question in Hinglish (it mixed up "write to family in
+  Hinglish" with how to talk to the owner), so the prompt now says the reply follows the language
+  of the owner's latest message. It also got weekdays wrong when given only dates, so task dates
+  now include the weekday ("Fri 4 Dec 2026"). And it described a phishing email pretending to be
+  Prof. Mehta without a clear warning, which is what Milestone 10's security layer is for.
 - **Protecting the free memory search (3 requests a minute).** The owner's preferences are put into
   every message straight from the database, with no search. Other memories are searched only when
   the model decides it needs them. The same question within 10 minutes is answered from a cache.
