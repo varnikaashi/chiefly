@@ -7,3 +7,13 @@ class NotFoundError(LookupError):
     Deliberately the same whether the item is missing or belongs to someone
     else, so nobody can discover other owners' data by guessing IDs.
     """
+
+
+class SendError(RuntimeError):
+    """Sending (an email or an invite) failed. The message is a plain sentence for the owner,
+    without any email content. `retryable` is True for passing problems (network, busy service).
+    """
+
+    def __init__(self, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.retryable = retryable

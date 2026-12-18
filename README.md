@@ -12,8 +12,10 @@ piece of code (the executor) can send, and only what you approved, unchanged.
 - Build plan and milestones: [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md)
 - What each milestone built, in plain English: [`docs/milestones.md`](docs/milestones.md)
 
-**Status:** Milestone 4 (chat with Chiefly in Telegram about the fake mailbox, calendar, tasks and
-contacts; the AI model is Google Gemini on the free tier; only the linked chat is answered).
+**Status:** Milestone 5 (chat with Chiefly in Telegram about the fake mailbox, calendar, tasks and
+contacts; anything it wants to send becomes an approval card with Approve, Edit and Reject; only
+an approved, unchanged card is "sent", into the fake Sent folder or fake calendar; `/pause`
+stops all sending). The AI model is Google Gemini on the free tier.
 Nothing touches a real Google account yet. Messages are sent to Gemini, and memory text to Voyage AI.
 
 > Chiefly grew out of an earlier project, ShopAssist (a customer-support agent). Its foundations
@@ -140,6 +142,31 @@ table:
 docker compose exec db psql -U chiefly -d chiefly -c "SELECT created_at, model, input_tokens, output_tokens, duration_ms, outcome FROM llm_calls ORDER BY id DESC LIMIT 10;"
 ```
 
+### Approval cards
+
+When Chiefly drafts an email or a meeting invite and proposes it, a card arrives in the chat: To
+(new addresses marked 🔴 NEW RECIPIENT), FORWARD if the thread goes to someone new, the subject and
+the full text, and why Chiefly drafted it. Its buttons:
+
+- **Approve**: the executor checks that the content is exactly what you saw, that Chiefly isn't
+  paused, the sending limits (20 emails a day, 5 an hour) and the sensitive-data scan, then sends
+  it once (a second tap says "Already sent"). The card changes to "Sent at 10:42 am".
+- **Edit**: the card closes and Chiefly asks what to change. Answer with Telegram's reply; a new
+  draft comes as a new card. The old card can never be approved.
+- **Reject**: nothing is sent. Reply to the question that follows if you'd like Chiefly to
+  remember why.
+
+A card not answered within 48 hours expires. Commands: `/pending` lists the waiting cards and
+sends them again, `/pause` stops all sending at once, `/resume` starts again. Until Milestone 7,
+"sending" means the fake Sent folder (`fake_sent`) and the fake calendar (`fake_events`):
+
+```powershell
+docker compose exec db psql -U chiefly -d chiefly -c "SELECT id, status, sent_at, error FROM approvals ORDER BY id DESC LIMIT 10;"
+```
+
+If Chiefly stops while sending, on start-up it checks the Sent folder (or the calendar) for that
+approval's fixed message ID before doing anything, so nothing is ever sent twice.
+
 ## Memory search (embeddings)
 
 The People server finds memories by meaning, so "meetings with my guide" finds "Prof. Rajesh Mehta
@@ -193,6 +220,9 @@ core/
   clock.py         the one place that knows today's date and time
   sensitive.py     finds and hides passwords, one-time codes, bank and card details (rule R6)
   payload.py       the fingerprint of exactly what the owner approves (rule R2)
+  send_limits.py   rule R7: 20 emails a day, 5 an hour
+executor/
+  executor.py      the ONLY code that sends: Approve, Edit, Reject, expiry, crash recovery
 db/
   models.py        every database table
   session.py       database connections
@@ -208,17 +238,20 @@ agent/
   config.py        reads configs/agent.yaml
   fake_llm.py      a scripted pretend model for tests (and AgentCI)
 bot/
-  main.py          the Telegram bot (long polling)
-  handlers.py      what each update does; only the linked chat is answered
+  main.py          the Telegram bot (long polling), approval cards, start-up recovery
+  handlers.py      what each update and button does; /pause, /resume, /pending
+  cards.py         how an approval card looks, built from the database
+  text.py          Telegram's message length limit
   access.py        linking tokens; ignored chats go to the audit log
   link.py          prints the one-time link for the owner's chat
 configs/agent.yaml models, prompt version and limits
 prompts/           the system prompt (versioned files)
 integrations/
-  mail.py, calendar.py, tasks.py            what Chiefly may do with each service (no delete, no send)
+  mail.py, calendar.py, tasks.py            what Chiefly may do with each service (no delete;
+                   sending only by the executor)
   fake_mail.py, fake_calendar.py, fake_tasks.py   fake versions stored in Postgres
   providers.py     picks fake or Google from PROVIDER_MODE
-  notifier.py      tells the owner about a new approval (a log line until Milestone 5)
+  notifier.py      logs each new approval (the bot sends its card)
   embeddings.py    turns text into vectors with Voyage AI, for search by meaning
   fake_embeddings.py  offline stand-in used by the tests
 servers/
@@ -236,8 +269,8 @@ docker-compose.yml
 .env.example       every setting, documented (copy to .env)
 ```
 
-The Social MCP server, the executor (approval cards and sending), scheduled jobs and the
-dashboard arrive in later milestones (see the build prompt).
+The Social MCP server, real sending through Gmail, scheduled jobs and the dashboard arrive in
+later milestones (see the build prompt).
 
 ## Troubleshooting
 

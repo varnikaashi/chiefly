@@ -37,12 +37,13 @@ from typing import Annotated, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core import clock
 from core.payload import payload_hash
+from core.send_limits import send_limit_reached
 from core.sensitive import describe, find_sensitive, mask_sensitive
 from core.settings import Settings, get_settings
 from db.models import Approval, Contact, Draft, Owner
@@ -241,29 +242,13 @@ async def recipient_check(
 
 async def check_send_limits(session: AsyncSession, owner_id: int, settings: Settings) -> None:
     """Rule R7 pre-check: refuse early if the executor would refuse anyway."""
-    now = clock.now()
-    midnight = datetime.combine(clock.today(), datetime.min.time(), tzinfo=clock.IST)
-
-    async def sent_since(moment: datetime) -> int:
-        count = await session.scalar(
-            select(func.count())
-            .select_from(Approval)
-            .join(Draft, Draft.id == Approval.draft_id)
-            .where(
-                Approval.owner_id == owner_id,
-                Draft.kind == "email",
-                (Approval.status == "sending")
-                | ((Approval.status == "sent") & (Approval.sent_at >= moment)),
-            )
-        )
-        return count or 0
-
-    if await sent_since(midnight) >= settings.emails_per_day_max:
+    reached = await send_limit_reached(session, owner_id, settings)
+    if reached == ("day", settings.emails_per_day_max):
         raise ToolError(
             f"Today's limit of {settings.emails_per_day_max} sent emails is used up. "
             "Tell the owner the draft is saved and can be proposed again tomorrow."
         )
-    if await sent_since(now - timedelta(hours=1)) >= settings.emails_per_hour_max:
+    if reached is not None:
         raise ToolError(
             f"The limit of {settings.emails_per_hour_max} sent emails per hour is used up. "
             "Tell the owner the draft is saved and can be proposed again in an hour."
@@ -506,7 +491,7 @@ async def propose_send_email(
     if latest is not None and latest.status in LIVE_STATUSES:
         return proposal_result(latest, created=False), None  # a retry: same approval
     if latest is not None and latest.status in REFUSED_STATUSES:
-        word = "rejected" if latest.status == "rejected" else "replaced with an edited version"
+        word = "rejected" if latest.status == "rejected" else "asked for changes to"
         raise ToolError(
             f"The owner already {word} this draft (approval #{latest.id}), so it can't be "
             "proposed again. Ask the owner what they want, then write a new draft."

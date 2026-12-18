@@ -1,6 +1,7 @@
 """FakeCalendar: a pretend Google Calendar whose events live in the fake_events table.
 
-Like the real interface it has no delete, move or add-guests method (rule R8).
+Like the real interface it has no delete or move method (rule R8); events with guests
+are made only by create_event, which only the executor calls.
 Every query is filtered by owner_id.
 """
 
@@ -8,6 +9,7 @@ import secrets
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.models import FakeEvent
@@ -86,3 +88,33 @@ class FakeCalendar:
         async with self._sessions() as session, session.begin():
             session.add(row)
         return _event(row)
+
+    async def create_event(
+        self,
+        owner_id: int,
+        *,
+        event_id: str,
+        title: str,
+        description: str | None,
+        start: datetime,
+        end: datetime,
+        guests: tuple[str, ...],
+    ) -> CalendarEvent:
+        """The same event ID twice gives back the first event (nothing is duplicated)."""
+        statement = (
+            insert(FakeEvent)
+            .values(
+                owner_id=owner_id,
+                event_id=event_id,
+                title=title,
+                description=description,
+                start_at=start,
+                end_at=end,
+                guests=[address.lower() for address in guests],
+                created_by_chiefly=True,
+            )
+            .on_conflict_do_nothing(constraint="uq_fake_events_owner_event")
+        )
+        async with self._sessions() as session, session.begin():
+            await session.execute(statement)
+        return await self.get_event(owner_id, event_id)

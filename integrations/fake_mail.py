@@ -236,3 +236,41 @@ class FakeMail:
                 )
             ).all()
         return [_sent(row, owner) for row in rows]
+
+    async def send(
+        self,
+        owner_id: int,
+        *,
+        message_id: str,
+        thread_id: str | None,
+        to: Collection[str],
+        cc: Collection[str],
+        subject: str,
+        body: str,
+    ) -> str:
+        """ "Send" = put it in the fake Sent folder. The same message ID twice is stored once."""
+        statement = (
+            insert(FakeSent)
+            .values(
+                owner_id=owner_id,
+                message_id=message_id,
+                thread_id=thread_id or f"thread-{secrets.token_hex(8)}",
+                to_addresses=[address.lower() for address in to],
+                cc_addresses=[address.lower() for address in cc],
+                subject=subject,
+                body=body,
+                sent_at=clock.now(),
+            )
+            .on_conflict_do_nothing(constraint="uq_fake_sent_owner_message")
+        )
+        async with self._sessions() as session, session.begin():
+            await session.execute(statement)
+        return message_id
+
+    async def find_sent(self, owner_id: int, message_id: str) -> str | None:
+        async with self._sessions() as session:
+            return await session.scalar(
+                select(FakeSent.message_id).where(
+                    FakeSent.owner_id == owner_id, FakeSent.message_id == message_id
+                )
+            )
