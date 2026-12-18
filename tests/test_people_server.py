@@ -7,7 +7,7 @@ tests/test_embeddings_live.py.
 
 import asyncio
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from core import clock
 from db.models import AuditLog, Memory, Owner
 from db.seed import MEMORIES, seed
-from integrations.embeddings import EmbeddingError, EmbeddingKind
+from integrations.embeddings import EmbeddingBusy, EmbeddingError, EmbeddingKind
 from integrations.fake_embeddings import FakeEmbedder
 from servers.people.server import build_server, refuse_private
 from tests.mcp_helpers import Caller, bound_sessions, get_health, structured
@@ -233,11 +233,77 @@ async def test_recall_never_returns_another_owners_memories(people: People) -> N
     assert [memory["text"] for memory in theirs["memories"]] == ["No meetings on Sunday."]
 
 
-async def test_recall_when_embedding_is_down_says_so(db: AsyncSession) -> None:
+async def test_recall_when_embedding_is_down_carries_on(db: AsyncSession) -> None:
     people = await make(db, BrokenEmbedder())
-    message = await people.error("recall", question="meetings")
-    assert message.startswith("Memory search is unavailable right now")
-    assert "Carry on without memories" in message
+    result = await people.ok("recall", question="meetings")  # not an error
+    assert result["memories"] == []
+    assert result["message"].startswith("Memory search is unavailable right now.")
+    assert "Carry on without memories" in result["message"]
+
+
+class LimitedEmbedder(FakeEmbedder):
+    """Like Voyage's free tier: a fixed number of requests, then busy."""
+
+    def __init__(self, allowed: int) -> None:
+        super().__init__()
+        self.allowed = allowed
+
+    def free_requests(self) -> int:
+        return self.allowed
+
+    async def embed(self, texts: list[str], kind: EmbeddingKind) -> list[list[float]]:
+        if self.allowed <= 0:
+            raise EmbeddingBusy("The free limit of memory searches per minute is used up.")
+        self.allowed -= 1
+        return await super().embed(texts, kind)
+
+
+async def test_recall_when_the_limit_is_used_up_carries_on(db: AsyncSession) -> None:
+    people = await make(db, LimitedEmbedder(allowed=0))
+    result = await people.ok("recall", question="meetings")
+    assert result["memories"] == []
+    assert result["message"].startswith("Memory search is busy right now")
+
+
+async def test_the_same_question_again_is_answered_from_the_cache(people: People) -> None:
+    first = await people.ok("recall", question="meetings before 10 am")
+    calls = people.embedder.calls
+    again = await people.ok("recall", question="Meetings  before 10 am")
+    assert again == first
+    assert people.embedder.calls == calls  # no request to the embedding service
+
+
+async def test_a_new_memory_makes_the_next_recall_fresh(people: People) -> None:
+    await people.ok("recall", question="lunch meetings")
+    await people.ok("remember", kind="preference", text="Lunch meetings are fine.")
+    calls = people.embedder.calls
+    result = await people.ok("recall", question="lunch meetings")
+    assert result["memories"][0]["text"] == "Lunch meetings are fine."
+    assert people.embedder.calls == calls  # the question's vector was reused
+
+
+async def test_the_cache_expires(people: People) -> None:
+    await people.ok("recall", question="meetings")
+    later = TODAY_NOON + timedelta(minutes=11)
+    with clock.frozen_at(later), pytest.MonkeyPatch.context() as patch:
+        patch.setattr("servers.people.server.time.monotonic", lambda: 10**9)
+        calls = people.embedder.calls
+        await people.ok("recall", question="meetings")
+        assert people.embedder.calls == calls  # vector still cached; only the answer expired
+
+
+async def test_with_one_request_left_the_question_comes_first(db: AsyncSession) -> None:
+    """Old memories wait for their vectors; the one request answers the question."""
+    embedder = LimitedEmbedder(allowed=1)
+    people = await make(db, embedder)
+    await people.ok("remember", kind="fact", text="Rahul plays the guitar.")  # uses the request
+    embedder.allowed = 1
+    result = await people.ok("recall", question="Rahul guitar")
+    assert [memory["text"] for memory in result["memories"]] == ["Rahul plays the guitar."]
+    unembedded = await db.scalar(
+        select(func.count()).select_from(Memory).where(Memory.embedding.is_(None))
+    )
+    assert unembedded == 8  # the seeded ones get vectors when requests are spare
 
 
 async def test_health_is_ok(people: People) -> None:

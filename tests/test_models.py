@@ -34,7 +34,7 @@ CHIEFLY_TABLES = {
     "owners", "connections", "login_codes", "sessions", "telegram_link_tokens", "contacts",
     "email_index", "drafts", "approvals", "followups", "conversations", "messages", "memories",
     "job_runs", "audit_log", "fake_messages", "fake_labels", "fake_drafts", "fake_sent",
-    "fake_events", "fake_tasks",
+    "fake_events", "fake_tasks", "llm_calls",
 }  # fmt: skip
 SHOPASSIST_TABLES = {
     "customers", "staff", "orders", "refunds", "login_codes", "sessions", "conversations",

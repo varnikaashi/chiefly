@@ -32,6 +32,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Identity,
@@ -73,6 +74,9 @@ MEMORY_KINDS = ("preference", "fact", "style_example")
 JOB_NAMES = ("triage", "briefing", "followups", "approval_expiry", "connection_check")
 AUDIT_ACTORS = ("owner", "agent", "executor", "job", "system")
 TASK_STATUSES = ("needs_action", "completed")
+LLM_CALL_OUTCOMES = (
+    "ok", "timeout", "rate_limited", "daily_quota", "unavailable", "refused", "setup",
+)  # fmt: skip
 
 # The most follow-up reminders per thread (rule R10), also enforced by a CHECK below.
 MAX_FOLLOWUP_REMINDERS = 2
@@ -448,6 +452,35 @@ class Memory(Base):
     source: Mapped[str] = mapped_column(String(200))  # e.g. "you said in Telegram, 10 Dec"
     embedding: Mapped[list[float] | None] = mapped_column(Vector())
     embedding_model: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = timestamp(default_now=True)
+
+
+class LlmCall(Base):
+    """One call to the AI model: which model, tokens, cost and time (success target: cost/day).
+
+    Never holds the prompt or the answer (those can contain email text), only numbers.
+    """
+
+    __tablename__ = "llm_calls"
+    __table_args__ = (
+        CheckConstraint(one_of("outcome", LLM_CALL_OUTCOMES), name="outcome_valid"),
+        Index("ix_llm_calls_owner_id_created_at", "owner_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"))
+    # SET NULL: deleting a chat keeps the cost records.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    purpose: Mapped[str] = mapped_column(String(30))  # e.g. "chat"; later "triage"
+    model: Mapped[str] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
+    cost_inr: Mapped[float] = mapped_column(Float, server_default="0")
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="1")
+    outcome: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = timestamp(default_now=True)
 
 

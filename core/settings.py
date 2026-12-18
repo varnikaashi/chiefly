@@ -17,7 +17,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Deployment settings read from the environment."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # env_ignore_empty: a line like "LLM_MODEL=" in .env means "not set", so defaults apply.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True
+    )
 
     # SQLAlchemy URL, e.g. postgresql+psycopg://user:password@localhost:5432/chiefly
     database_url: str
@@ -62,6 +65,9 @@ class Settings(BaseSettings):
     embedding_url: str = "https://ai.mongodb.com/v1/embeddings"
     embedding_dimensions: int = 1024  # voyage-4 also offers 256, 512 and 2048
     embedding_timeout_seconds: float = 30.0
+    # Voyage's free tier allows 3 requests a minute. Chiefly never sends more: when
+    # they are used up, memory search is skipped (Chiefly carries on without it).
+    embedding_requests_per_minute: int = 3
 
     # --- Memory ---
     recall_results_max: int = 5
@@ -70,6 +76,20 @@ class Settings(BaseSettings):
     # 0.27 to 0.66, unrelated ones 0.20 or less.
     recall_min_similarity: float = 0.25
     tasks_list_max: int = 50
+    # The same recall question within this many minutes is answered from memory,
+    # without asking Voyage again (saving a new memory clears this cache).
+    recall_cache_minutes: int = 10
+
+    # --- AI model (Milestone 4). Models, prompt and limits are in configs/agent.yaml ---
+    llm_api_key: SecretStr | None = None
+    llm_model: str | None = None  # overrides main_model in configs/agent.yaml
+    llm_cheap_model: str | None = None  # overrides cheap_model
+    agent_config_path: str = "configs/agent.yaml"
+    # Model spending limit per India-time day, in rupees (0 on the free tier).
+    daily_spend_cap_inr: float = 100.0
+
+    # --- Telegram (Milestone 4) ---
+    telegram_bot_token: SecretStr | None = None
 
 
 @lru_cache

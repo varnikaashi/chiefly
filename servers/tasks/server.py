@@ -86,7 +86,9 @@ def item(task: Task) -> TaskItem:
 
 
 def day(value: date) -> str:
-    return f"{value.day} {value:%b %Y}"
+    """'Fri 4 Dec 2026'. The weekday is given so the model never has to work it out
+    (in a live test it got weekdays wrong when only the date was given)."""
+    return f"{value:%a} {value.day} {value:%b %Y}"
 
 
 # --- The tools' logic ---------------------------------------------------------------

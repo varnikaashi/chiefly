@@ -120,3 +120,48 @@ alike. The fake owner now starts with 8 memories.
 - **Tests don't depend on the internet.** They use an offline stand-in for the embedding model. One
   extra "live" test, run on purpose with `uv run pytest -m live`, checks the real model: English,
   paraphrased and Hinglish questions all find the right memory.
+
+## Milestone 4: The agent loop and the Telegram bot (18 Dec 2026)
+
+**What was built.** Chiefly can now be talked to. A Telegram bot receives the owner's messages and
+hands each one to the agent loop. The loop calls the AI model (Google Gemini, `gemini-3.5-flash-lite`,
+on the free tier) with the tools of the four MCP servers, runs the tools the model asks for, and
+repeats until the model answers in words. A one-time link connects the owner's Telegram chat;
+every other chat is ignored. All four servers can now run in one window.
+
+**Why it was built this way.**
+
+- **The loop is hand-written, about 200 lines, with no agent framework**, so every step can be
+  explained and tested. The model proposes, code checks: an unknown tool, a missing argument or an
+  argument the model may not set gets a sentence back instead of a call.
+- **The model never sees or chooses `owner_id`.** It is removed from every tool description the
+  model receives, and the loop adds it from the linked chat. If the model tries to pass one anyway,
+  the call is refused. A test checks that every one of the 15 tools hides it.
+- **Limits are in a config file** (`configs/agent.yaml`), not in code: at most 8 model calls per
+  message, a stop after 3 identical tool calls (a loop), a cost cap per message and per day, and a
+  30-second timeout with 2 retries. Every failure ends in a plain sentence such as "I couldn't
+  finish that; try again in a few minutes."
+- **Every model call is measured.** Tokens, cost, time and outcome go into a new `llm_calls` table,
+  never the text itself, so cost per day and response time can be reported later.
+- **Only the linked chat is answered.** Linking uses a one-time token valid for 10 minutes, stored
+  only as a hash. Any other chat gets no reply at all (a reply would confirm the bot exists), and
+  each attempt is written to the audit log without its text.
+- **Why Gemini, and why its own SDK.** The owner has no card, and Gemini's free tier had the
+  strongest free models with tool support. Google may use free-tier data to improve its products,
+  which is fine for fake data but must be revisited before real Gmail (Milestone 6). Gemini 3
+  models attach "thought signatures" to tool calls that must be sent back exactly, and Google's
+  SDK handles this. The model sits behind a small interface, so a scripted fake replaces it in
+  tests and the provider can change by config.
+- **What the live tests showed, and what changed because of them.** The first-choice model,
+  `gemini-3.8-flash`, took 20 to 30 seconds per call on the free tier, so the owner chose
+  `gemini-3.5-flash-lite` (replies in about 10 seconds) and the bigger model will be retried
+  later. The model answered an English question in Hinglish (it mixed up "write to family in
+  Hinglish" with how to talk to the owner), so the prompt now says the reply follows the language
+  of the owner's latest message. It also got weekdays wrong when given only dates, so task dates
+  now include the weekday ("Fri 4 Dec 2026"). And it described a phishing email pretending to be
+  Prof. Mehta without a clear warning, which is what Milestone 10's security layer is for.
+- **Protecting the free memory search (3 requests a minute).** The owner's preferences are put into
+  every message straight from the database, with no search. Other memories are searched only when
+  the model decides it needs them. The same question within 10 minutes is answered from a cache.
+  Chiefly never sends a 4th request in a minute: memory search is skipped and the agent carries on
+  without it, instead of making the owner wait.
