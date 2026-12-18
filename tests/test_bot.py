@@ -114,9 +114,9 @@ async def test_before_linking_even_the_owner_is_ignored(harness: Harness) -> Non
 
 async def test_owner_commands_not_built_yet_get_a_plain_answer(harness: Harness) -> None:
     await harness.bot.start(OWNER_CHAT, await make_token(harness))
-    assert await harness.bot.command(OWNER_CHAT, "pause") == (
-        "/pause arrives in Milestone 5. For now, just write to me."
-    )
+    reply = await harness.bot.command(OWNER_CHAT, "brief")
+    assert reply is not None
+    assert reply.text == "/brief arrives in Milestone 8. For now, just write to me."
     assert await harness.bot.other(OWNER_CHAT) == "I can only read text messages for now."
 
 

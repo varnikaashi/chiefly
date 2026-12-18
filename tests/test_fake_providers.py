@@ -76,6 +76,7 @@ def days_back(days: int) -> datetime:
 
 FORBIDDEN_WORDS = ("delete", "remove", "trash", "archive", "move", "update_event", "send",
                    "forward", "invite", "post")  # fmt: skip
+EXECUTOR_ONLY = ("send", "find_sent")  # create_event has no forbidden word in its name
 
 
 @pytest.mark.parametrize(
@@ -90,10 +91,19 @@ FORBIDDEN_WORDS = ("delete", "remove", "trash", "archive", "move", "update_event
     ],
 )
 def test_no_method_can_delete_move_or_send(interface: type) -> None:
-    """Rules R1 and R8 by construction: the methods simply do not exist."""
+    """Rules R1 and R8 by construction: the methods simply do not exist.
+
+    The only exceptions are the executor's own methods (Milestone 5): `send` and
+    `find_sent` on mail, `create_event` on the calendar. tests/test_executor.py
+    checks that nothing but the executor calls them.
+    """
     methods = [name for name, _ in pyinspect.getmembers(interface, pyinspect.isfunction)]
     assert methods, "expected some methods"
-    bad = [name for name in methods if any(word in name for word in FORBIDDEN_WORDS)]
+    bad = [
+        name
+        for name in methods
+        if any(word in name for word in FORBIDDEN_WORDS) and name not in EXECUTOR_ONLY
+    ]
     assert bad == []
 
 

@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     free_slots_max: int = 5
     emails_per_day_max: int = 20  # rule R7, counted per India-time day
     emails_per_hour_max: int = 5  # rule R7
+    approval_expiry_hours: int = 48  # an unanswered approval card expires after this
+    send_retries: int = 2  # executor: extra tries when the mail or calendar service fails
+    send_retry_seconds: float = 3.0  # wait before each extra try (doubled each time)
+    card_sweep_seconds: int = 30  # bot: how often it looks for cards that still need sending
 
     # --- Embeddings: memories are searched by meaning (Milestone 3) ---
     # "voyage" calls the Voyage AI API; "fake" is an offline stand-in for tests and

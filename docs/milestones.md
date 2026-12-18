@@ -165,3 +165,46 @@ every other chat is ignored. All four servers can now run in one window.
   the model decides it needs them. The same question within 10 minutes is answered from a cache.
   Chiefly never sends a 4th request in a minute: memory search is skipped and the agent carries on
   without it, instead of making the owner wait.
+
+## Milestone 5: Approval flow and the executor
+
+**What was built.** Anything Chiefly wants to send now becomes an approval card in Telegram, showing
+exactly what would go out, with three buttons: Approve, Edit and Reject. A new part, the executor,
+is the only code that sends; until Milestone 7 "sending" means the fake Sent folder and the fake
+calendar. `/pause`, `/resume` and `/pending` work, and if Chiefly stops in the middle of sending it
+finishes the job on start-up without ever sending twice.
+
+**Why it was built this way.**
+
+- **One door out.** The executor is the only code that can call the "send" and "create event with
+  guests" methods. It is not an MCP server, so the model cannot reach it, and a test fails if any
+  server or agent file ever mentions those methods.
+- **Approve checks everything again, at the last moment.** The content's fingerprint must match
+  what was on the card (one changed letter or recipient refuses it), Chiefly must not be paused,
+  the sensitive-data scan runs again, and the limits (20 emails a day, 5 an hour, India time) must
+  allow one more. A refusal for pause or limits leaves the card waiting, so it can be approved
+  later; a changed or unsafe draft is marked failed.
+- **Exactly once.** The approval row is locked and moved from pending to sending in one
+  transaction, so a double tap or a network retry finds it already taken. A test fires five taps
+  at the same moment: one email. Each approval has a fixed message ID, so the Sent folder can be
+  asked "did this one already go?" after a crash, or after an error that may have hidden a
+  successful send.
+- **Edit makes a new draft, never changes the old one.** Tapping Edit closes the card at once; the
+  owner's reply goes to the agent, which writes a new draft that gets its own card and approval.
+  The old draft points to the new one, and the old card can never be approved.
+- **Reject reasons become preferences.** The reason is saved through the People server's
+  `remember` tool, so the same safety checks apply (no passwords, no health or money details).
+- **The card is built from the database every time**, so it always shows the real state ("Sent at
+  10:42 am", "Rejected", "Expired"). The approvals table doubles as the queue of cards to send: if
+  Telegram is unreachable, the card simply goes out on the next try. A body too long for one
+  Telegram message is sent in full just before the card, so the owner still sees every word.
+- **What the live test showed.** On real Gemini, the agent drafted an email, the owner tapped Edit
+  and asked for a shorter version, a new card came, and Approve sent it once (the second tap said
+  "Already sent"; the old card was refused). The test also found three things, now fixed: when
+  the AI model hit its per-minute limit right after making the new card, the owner was told it
+  failed (now they're told the card is ready); apostrophes reached Telegram as codes; and one English
+  request got a Hinglish answer (Rahul's contact note says he writes in Hinglish), so the prompt
+  now says a contact's or email's language never changes how Chiefly talks to the owner.
+- **Left for later.** The hourly expiry job comes with the other scheduled jobs in Milestone 8 (for
+  now `/pending` and Approve expire old cards). Gmail's own message IDs are checked when real
+  sending arrives in Milestone 7.

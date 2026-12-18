@@ -1,8 +1,13 @@
 """The notifier: how a new approval reaches the owner.
 
-`propose_send_email` and `propose_event` hand every new approval to a notifier.
-Until Milestone 5 the only notifier writes one line to the server log; from
-Milestone 5 a Telegram notifier sends the approval card with its buttons.
+`propose_send_email` and `propose_event` hand every new approval to a notifier,
+which writes one line to the server log.
+
+The card itself is sent by the bot process (bot/main.py), which holds the
+Telegram token: the approvals table is the queue. Every pending approval without
+a card gets one right after each message, at start-up and every 30 seconds, so a
+card is never lost when Telegram is unreachable or the bot is stopped, and the MCP
+servers never need the bot token.
 
 The log line never contains addresses, subjects or bodies (Section 15: those
 are masked before anything reaches logs), only counts and flags.

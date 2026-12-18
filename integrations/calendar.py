@@ -5,9 +5,8 @@ Milestone 6, GoogleCalendar.
 
 What is deliberately missing (rule R8):
 - No delete or move methods at all, so no bug can remove or shift a meeting.
-- No way to add guests here. Private blocks have no guests by construction;
-  events with guests arrive in Milestone 5, created only by the executor
-  after the owner approves.
+- Private blocks have no guests by construction. Events with guests are made
+  only by `create_event`, which only the executor calls, after the owner approves.
 """
 
 from dataclasses import dataclass
@@ -50,4 +49,22 @@ class CalendarProvider(Protocol):
         description: str | None = None,
     ) -> CalendarEvent:
         """Block time on the owner's own calendar: private, no guests, marked as Chiefly's."""
+        ...
+
+    async def create_event(
+        self,
+        owner_id: int,
+        *,
+        event_id: str,
+        title: str,
+        description: str | None,
+        start: datetime,
+        end: datetime,
+        guests: tuple[str, ...],
+    ) -> CalendarEvent:
+        """EXECUTOR ONLY. Create an event and invite the guests.
+
+        `event_id` is fixed per approval: creating it twice gives back the first event,
+        and `get_event` finds it after a crash. Raises SendError.
+        """
         ...

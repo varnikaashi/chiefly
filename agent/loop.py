@@ -8,7 +8,7 @@ For each owner message:
  4. Check each tool call, add owner_id, call the right MCP server. Read-only calls
     in the same step run in parallel; anything that changes something runs in order.
  5. Repeat until the model answers in words, then return that reply.
- 6. Anything proposed has already become an approval via the notifier.
+ 6. Anything proposed has already become a pending approval; the bot sends its card.
 
 Limits (configs/agent.yaml): at most 8 model calls per message, a stop after 3
 identical tool calls (a loop), a cost cap per message and per day, and a 30 s

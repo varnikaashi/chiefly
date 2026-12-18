@@ -5,8 +5,9 @@ GoogleMail. The MCP servers only ever talk to this interface.
 
 What is deliberately missing:
 - No delete, archive, filter or settings methods: Chiefly never does those.
-- No send method yet. Sending arrives in Milestone 5, and only the executor
-  (never the model, never an MCP server) will be allowed to call it.
+- Sending exists (`send`), but only the executor (executor/executor.py) calls it,
+  and only for an approved, unchanged draft. No MCP server and no part of the agent
+  calls it: tests/test_executor.py checks that no such code mentions it.
 
 The rules (30-day limit, private labels, Chiefly-only labels) are enforced by
 the Mail MCP server in Milestone 2; this layer only fetches and stores data,
@@ -99,4 +100,29 @@ class MailProvider(Protocol):
 
     async def list_sent(self, owner_id: int, *, limit: int = 50) -> list[EmailMessage]:
         """Emails the owner sent, newest first (used to learn their writing style)."""
+        ...
+
+    async def send(
+        self,
+        owner_id: int,
+        *,
+        message_id: str,
+        thread_id: str | None,
+        to: Collection[str],
+        cc: Collection[str],
+        subject: str,
+        body: str,
+    ) -> str:
+        """EXECUTOR ONLY. Send an email and return the provider's ID for it.
+
+        `message_id` is fixed per approval, so sending the same approval twice can be
+        detected (see `find_sent`). Raises SendError.
+        """
+        ...
+
+    async def find_sent(self, owner_id: int, message_id: str) -> str | None:
+        """The provider's ID of a sent email with this message ID, or None.
+
+        Used after a crash: was the email sent before Chiefly stopped?
+        """
         ...
