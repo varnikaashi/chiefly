@@ -345,5 +345,6 @@ def revision_request(approval: Approval, draft: Draft, changes: str) -> str:
         f"The draft was {details}\n"
         f"Its text: {wrap_untrusted('draft', draft.body)}\n"
         f"My changes: {changes.strip()}\n"
-        f"{how} Then tell me in one line that the new card is waiting."
+        f"{how} Then tell me in one line that the new version is waiting for my approval "
+        "(never say it was sent)."
     )

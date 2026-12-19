@@ -200,7 +200,8 @@ def proposal_result(approval: Approval, created: bool, notes: list[str]) -> Even
     if created:
         message = (
             f"Waiting for the owner's approval (approval #{approval.id}). No invitation has "
-            "been sent and nothing is on the calendar yet."
+            "been sent and nothing is on the calendar yet. Tell the owner the invitation is "
+            "waiting for their approval; never say it was sent."
         )
     elif approval.status == "pending":
         message = (

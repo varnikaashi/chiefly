@@ -346,6 +346,7 @@ async def test_proposal_creates_one_pending_approval_and_one_notice(mail: Mail) 
     assert result["new_recipients"] == []
     assert result["forward"] is False
     assert "Nothing has been sent" in str(result["message"])
+    assert "never say it was sent" in str(result["message"])
     approval = await mail.db.get(Approval, result["approval_id"])
     saved = await mail.db.get(Draft, result["draft_id"])
     assert approval is not None and saved is not None

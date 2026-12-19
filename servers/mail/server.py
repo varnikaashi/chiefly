@@ -259,7 +259,8 @@ def proposal_result(approval: Approval, created: bool) -> ProposalResult:
     if approval.status == "pending":
         message = (
             f"Waiting for the owner's approval (approval #{approval.id}). They will see the "
-            "full email on an approval card. Nothing has been sent."
+            "full email on an approval card. Nothing has been sent. Tell the owner the email "
+            "is waiting for their approval; never say it was sent."
             if created
             else f"This draft is already waiting for approval (approval #{approval.id}). "
             "No new request was made."

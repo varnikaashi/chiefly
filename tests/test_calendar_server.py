@@ -233,6 +233,7 @@ async def test_meeting_with_guests_only_becomes_an_approval(cal: Caller) -> None
     assert result["status"] == "pending"
     assert result["new_recipients"] == []
     assert "No invitation has been sent" in result["message"]
+    assert "never say it was sent" in result["message"]
     assert await cal.count(FakeEvent) == events_before  # nothing on the calendar yet
     saved = await cal.db.get(Draft, result["draft_id"])
     approval = await cal.db.get(Approval, result["approval_id"])
