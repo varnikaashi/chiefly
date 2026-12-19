@@ -95,6 +95,31 @@ class Settings(BaseSettings):
     # --- Telegram (Milestone 4) ---
     telegram_bot_token: SecretStr | None = None
 
+    # --- Dashboard (Milestone 6) ---
+    app_host: str = "127.0.0.1"
+    app_port: int = 8000
+    # The address the owner types in the browser. Google sends the owner back to
+    # <public_url>/google/callback, so it must match the redirect URI registered in
+    # Google Cloud exactly (localhost and 127.0.0.1 count as different addresses).
+    public_url: str = "http://localhost:8000"
+    # Signs dashboard cookies and form tokens, and keys the login-code hashes.
+    session_secret: SecretStr | None = None
+    session_hours: int = 24  # a dashboard login lasts this long
+    login_code_minutes: int = 10
+    login_code_attempts: int = 5  # wrong guesses allowed per code
+    login_codes_per_15_minutes: int = 3  # codes that may be requested per address
+
+    # --- Google (Milestone 6) ---
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    # Fernet key that encrypts Google (and later LinkedIn) refresh tokens in the database.
+    token_encryption_key: SecretStr | None = None
+    # A Google Cloud project in "Testing" status gets refresh tokens that stop working
+    # after 7 days, so the dashboard shows that date and Chiefly warns before it.
+    google_token_days: int = 7
+    google_timeout_seconds: float = 30.0
+    google_retries: int = 2  # extra tries (with backoff) when Google is busy or unreachable
+
 
 @lru_cache
 def get_settings() -> Settings:

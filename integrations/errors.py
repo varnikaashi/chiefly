@@ -17,3 +17,10 @@ class SendError(RuntimeError):
     def __init__(self, message: str, *, retryable: bool) -> None:
         super().__init__(message)
         self.retryable = retryable
+
+
+class ProviderError(RuntimeError):
+    """The mail, calendar or tasks service can't do this right now (not connected, a
+    permission missing, the service busy...). The message is a plain sentence the model
+    can pass on to the owner; it never contains email content or a token.
+    """

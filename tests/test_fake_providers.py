@@ -24,6 +24,9 @@ from integrations.errors import NotFoundError
 from integrations.fake_calendar import FakeCalendar
 from integrations.fake_mail import FakeMail
 from integrations.fake_tasks import FakeTasks
+from integrations.google_calendar import GoogleCalendar
+from integrations.google_mail import GoogleMail
+from integrations.google_tasks import GoogleTasks
 
 TODAY_NOON = datetime(2026, 12, 3, 12, 0, tzinfo=clock.IST)
 
@@ -88,6 +91,9 @@ EXECUTOR_ONLY = ("send", "find_sent")  # create_event has no forbidden word in i
         FakeMail,
         FakeCalendar,
         FakeTasks,
+        GoogleMail,
+        GoogleCalendar,
+        GoogleTasks,
     ],
 )
 def test_no_method_can_delete_move_or_send(interface: type) -> None:
@@ -308,7 +314,9 @@ def test_fake_mode_gives_the_fake_providers(monkeypatch: pytest.MonkeyPatch) -> 
     assert isinstance(providers.get_tasks_provider(sessions), FakeTasks)
 
 
-def test_google_mode_is_refused_until_milestone_6(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_google_mode_gives_the_google_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "provider_mode", "google")
-    with pytest.raises(NotImplementedError, match="PROVIDER_MODE=fake"):
-        providers.get_mail_provider(async_sessionmaker())
+    sessions = async_sessionmaker()
+    assert isinstance(providers.get_mail_provider(sessions), GoogleMail)
+    assert isinstance(providers.get_calendar_provider(sessions), GoogleCalendar)
+    assert isinstance(providers.get_tasks_provider(sessions), GoogleTasks)

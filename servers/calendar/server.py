@@ -172,7 +172,7 @@ def clashes(events: list[CalendarEvent], start: datetime, end: datetime) -> list
     """Sentences about events that overlap [start, end)."""
     notes = []
     for event in events:
-        if event.start < end and event.end > start:
+        if event.busy and event.start < end and event.end > start:
             kind = "a 'no meetings' block" if event.blocks_meetings else "an event"
             notes.append(f"It overlaps {kind}: {event.title} ({span(event.start, event.end)}).")
     return notes
@@ -279,8 +279,10 @@ async def find_free_slots(
     if day_to <= day_from:
         raise ToolError("latest_time must be after earliest_time.")
     length = timedelta(minutes=duration_minutes)
-    # Every event counts as busy, private ones and "no meetings" blocks included.
-    busy = await calendar.list_events(owner_id, window_start, window_end)
+    # Every busy event counts, private ones and "no meetings" blocks included; events
+    # marked "free" in Google Calendar (e.g. birthdays) and declined ones don't.
+    events = await calendar.list_events(owner_id, window_start, window_end)
+    busy = [event for event in events if event.busy]
     now = clock.now()
 
     slots: list[Slot] = []

@@ -9,7 +9,11 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "cryptography>=51.0.1",
     "fastapi>=0.166.0",
+    "google-api-python-client>=2.204.1",
+    "google-auth>=2.63.7",
+    "google-auth-oauthlib>=1.6.0",
     "google-genai>=3.11.1",
     "httpx>=0.29.0",
     "jinja2>=3.1.6",
@@ -57,7 +61,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]   # pytest uses plain assert
+"tests/**" = ["S101", "S105", "S106"]   # plain assert; fake tokens in test data
 "db/seed.py" = ["S311"] # seed data uses a fixed-seed random, not for security
 
 [tool.mypy]
@@ -67,7 +71,8 @@ plugins = ["pydantic.mypy"]
 exclude = ["^\\.venv/"]
 
 [[tool.mypy.overrides]]
-module = ["pgvector.*"]
+# These libraries ship without type information.
+module = ["pgvector.*", "googleapiclient.*", "google_auth_httplib2", "google_auth_oauthlib.*", "httplib2"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
