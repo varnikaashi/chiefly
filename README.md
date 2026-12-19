@@ -11,6 +11,7 @@ piece of code (the executor) can send, and only what you approved, unchanged.
 - Specification: [`docs/spec.md`](docs/spec.md) (original PDF alongside it)
 - Build plan and milestones: [`docs/BUILD_PROMPT.md`](docs/BUILD_PROMPT.md)
 - What each milestone built, in plain English: [`docs/milestones.md`](docs/milestones.md)
+- Where Chiefly differs from the spec or build plan, and why: [`docs/deviations.md`](docs/deviations.md)
 
 **Status:** Milestone 5 (chat with Chiefly in Telegram about the fake mailbox, calendar, tasks and
 contacts; anything it wants to send becomes an approval card with Approve, Edit and Reject; only

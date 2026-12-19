@@ -278,6 +278,15 @@ async def test_system_prompt_has_the_date_and_preferences_without_a_search(world
     assert unembedded == 8
 
 
+async def test_system_prompt_says_proposals_wait_for_approval(world: World) -> None:
+    """The owner asked that Chiefly never says "sent" about something only proposed."""
+    llm = ScriptedLLM([says("ok")])
+    await world.agent(llm).handle(world.owner, "hi")
+    system = llm.started[0].system
+    assert "waiting for your approval" in system
+    assert 'Never use the word "sent" about anything you drafted or proposed' in system
+
+
 async def test_an_unreachable_server_does_not_stop_the_others(world: World) -> None:
     world.servers["tasks"] = "http://127.0.0.1:9/mcp"  # nothing listens there
     llm = ScriptedLLM([says("ok")])
