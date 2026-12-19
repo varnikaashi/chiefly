@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Enter code · Chiefly{% endblock %}
+{% block body %}
+<h1>Chiefly</h1>
+{% if error %}<div class="note error">{{ error }}</div>{% endif %}
+<section>
+  <h2>Enter your code</h2>
+  <p class="muted">If {{ email or "that address" }} is the owner's address, a code is on its way.
+    While Chiefly runs on your laptop, the code appears in the dashboard's window.</p>
+  <form method="post" action="/login/code">
+    <input type="hidden" name="email" value="{{ email }}">
+    <label for="code">6-digit code</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus>
+    <button type="submit">Log in</button>
+  </form>
+  <p class="muted"><a href="/login">Ask for a new code</a></p>
+</section>
+{% endblock %}

@@ -168,6 +168,70 @@ docker compose exec db psql -U chiefly -d chiefly -c "SELECT id, status, sent_at
 If Chiefly stops while sending, on start-up it checks the Sent folder (or the calendar) for that
 approval's fixed message ID before doing anything, so nothing is ever sent twice.
 
+## The dashboard, and connecting Google (Milestone 6)
+
+The dashboard is a small website that only your own computer can open. It has the login,
+**Connect Google**, **Disconnect** and **Link Telegram**. One-time setup of its two secrets
+(the command writes them into `.env` without showing them):
+
+```powershell
+uv run python -m core.make_secrets
+uv run alembic upgrade head
+uv run python -m app.main      # then open http://localhost:8000 (use "localhost", not 127.0.0.1)
+```
+
+Log in with the owner's address (`kavya.menon@example.com` with the fake data). The 6-digit code
+appears in the dashboard's window while Chiefly runs on your laptop.
+
+### Google Cloud setup (once)
+
+Use the Google account you want Chiefly to read (a separate test account is safest).
+
+1. Open [console.cloud.google.com](https://console.cloud.google.com), create a project (for
+   example "Chiefly"), and make sure it is selected at the top.
+2. Turn on the three APIs: **Menu > APIs & Services > Library**. Search for **Gmail API** and
+   click **Enable**. Do the same for **Google Calendar API** and **Google Tasks API**.
+3. **Menu > Google Auth platform > Branding**, then **Get Started**:
+   - App name `Chiefly`, and your email as the support email;
+   - Audience **External**;
+   - your email as the contact address;
+   - tick the agreement, then **Create**.
+4. **Google Auth platform > Audience**: under **Test users** click **Add users**, add the Gmail
+   address Chiefly will read, then **Save**. The publishing status stays **Testing**.
+5. **Google Auth platform > Clients > Create Client**:
+   - Application type **Web application**, name `Chiefly dashboard`;
+   - under **Authorized redirect URIs** click **Add URI** and enter exactly
+     `http://localhost:8000/google/callback`;
+   - **Create**.
+6. Copy the **Client ID** and **Client secret** from the window that appears (copy the secret
+   straight away). Put them in `.env`:
+   ```
+   GOOGLE_CLIENT_ID=paste-the-client-id
+   GOOGLE_CLIENT_SECRET=paste-the-client-secret
+   ```
+7. Restart the dashboard. Click **Connect Google**, sign in, and tick every box. Google will
+   warn that the app isn't verified: click **Continue**, as it is your own app.
+
+Chiefly asks only to **read** (Gmail, Calendar events, Tasks). The refresh token is stored
+encrypted with `TOKEN_ENCRYPTION_KEY`.
+
+**The 7-day limit.** Because the project is in Testing, Google stops accepting the connection
+7 days after you connect. The dashboard shows the date. Reconnecting takes two clicks.
+**Disconnect** revokes the access with Google and deletes the token. You can also remove Chiefly
+at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+### Reading your real account
+
+```powershell
+uv run python -m integrations.google_check   # counts only: emails, events, tasks; token encrypted?
+```
+
+To make Chiefly itself (Telegram and the MCP servers) use the real account, set
+`PROVIDER_MODE=google` in `.env` and restart `servers.all` and `bot.main`. Set it back to `fake`
+for the fake world. With `google`, `FIXED_TODAY` is ignored, because real email has real dates.
+Until Milestone 7 Chiefly can only read. Labelling, drafts, private blocks, new tasks and sending
+are refused with a clear sentence.
+
 ## Memory search (embeddings)
 
 The People server finds memories by meaning, so "meetings with my guide" finds "Prof. Rajesh Mehta
@@ -211,13 +275,19 @@ uv run python -m db.seed
 
 `.env` sets `FIXED_TODAY=2026-12-03`, so the app behaves as if today is 3 Dec 2026 and the fake
 mailbox never ages: the "submit by 15 Dec" deadline is always 12 days away. Every piece of code that
-needs the date uses `core/clock.py`. Leave `FIXED_TODAY` empty when using Chiefly for real.
+needs the date uses `core/clock.py`. With `PROVIDER_MODE=google` it is ignored (real email has real
+dates).
 
 ## Project layout (so far)
 
 ```
+app/
+  main.py          the dashboard: login, Connections, Link Telegram, Connect/Disconnect Google
+  security.py      login codes, sessions, form tokens, signed cookies
+  templates/       the dashboard's pages
 core/
   settings.py      settings (from environment / .env), including the guardrail limits
+  make_secrets.py  fills SESSION_SECRET and TOKEN_ENCRYPTION_KEY into .env (never shown)
   clock.py         the one place that knows today's date and time
   sensitive.py     finds and hides passwords, one-time codes, bank and card details (rule R6)
   payload.py       the fingerprint of exactly what the owner approves (rule R2)
@@ -228,7 +298,8 @@ db/
   models.py        every database table
   session.py       database connections
   migrations/      Alembic migrations (0001 = ShopAssist, 0002 = Chiefly, 0003 = approval checks,
-                   0004 = memory embeddings, 0005 = model call records)
+                   0004 = memory embeddings, 0005 = model call records,
+                   0006 = connected Google account)
   seed.py          the fake world, plus the seed report
   init/            SQL run once when the database container is first created
 agent/
@@ -251,6 +322,11 @@ integrations/
   mail.py, calendar.py, tasks.py            what Chiefly may do with each service (no delete;
                    sending only by the executor)
   fake_mail.py, fake_calendar.py, fake_tasks.py   fake versions stored in Postgres
+  google_mail.py, google_calendar.py, google_tasks.py   real Google versions (read-only so far)
+  google_client.py calls Google for the owner: credentials, retries, plain-sentence errors
+  google_oauth.py  Connect (Google's sign-in page) and Disconnect (revoke and delete)
+  google_check.py  hand check: can Chiefly read the connected account?
+  crypto.py        encrypts tokens (Fernet) with TOKEN_ENCRYPTION_KEY
   providers.py     picks fake or Google from PROVIDER_MODE
   notifier.py      logs each new approval (the bot sends its card)
   embeddings.py    turns text into vectors with Voyage AI, for search by meaning
@@ -270,8 +346,8 @@ docker-compose.yml
 .env.example       every setting, documented (copy to .env)
 ```
 
-The Social MCP server, real sending through Gmail, scheduled jobs and the dashboard arrive in
-later milestones (see the build prompt).
+The Social MCP server, real sending through Gmail, scheduled jobs and the other dashboard pages
+arrive in later milestones (see the build prompt).
 
 ## Troubleshooting
 

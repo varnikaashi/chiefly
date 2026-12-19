@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Connections · Chiefly{% endblock %}
+{% block body %}
+<header>
+  <h1>Chiefly · Connections</h1>
+  <form class="inline" method="post" action="/logout">
+    <input type="hidden" name="form" value="{{ form }}">
+    <span class="muted">{{ owner.name }}</span> <button class="secondary" type="submit">Log out</button>
+  </form>
+</header>
+
+{% if note %}<div class="note">{{ note }}</div>{% endif %}
+
+<p class="muted">Chiefly is reading:
+  {% if mode == "google" %}<strong>your Google account</strong>{% else %}<strong>the fake mailbox, calendar and tasks</strong>{% endif %}
+  (PROVIDER_MODE={{ mode }} in .env).</p>
+
+<section>
+  <h2>Google (Gmail, Calendar, Tasks)</h2>
+  {% if google is none %}
+    <p><span class="bad">Not connected.</span> Chiefly will ask only to <em>read</em>.</p>
+    <a class="button" href="/google/connect">Connect Google</a>
+  {% else %}
+    {% if google.expired %}
+      <p><span class="bad">Expired.</span> Google no longer accepts this connection. Reconnect to keep going; nothing is lost.</p>
+    {% else %}
+      <p><span class="ok">Connected</span> as <strong>{{ google.account }}</strong> on {{ google.connected_on }}.</p>
+    {% endif %}
+    <p class="muted">Permissions:</p>
+    <ul>{% for permission in google.permissions %}<li>{{ permission }}</li>{% endfor %}</ul>
+    {% if google.expires_on and not google.expired %}
+      <p class="muted">Stops working on <strong>{{ google.expires_on }}</strong>
+        ({{ google.days_left }} day{{ "" if google.days_left == 1 else "s" }} left): Google limits test apps to 7 days. Reconnect any time before then.</p>
+    {% endif %}
+    <a class="button" href="/google/connect">Reconnect</a>
+    <form class="inline" method="post" action="/google/disconnect">
+      <input type="hidden" name="form" value="{{ form }}">
+      <button class="secondary" type="submit">Disconnect</button>
+    </form>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Telegram</h2>
+  {% if telegram_linked %}
+    <p><span class="ok">Linked.</span> Chiefly answers only your linked chat. Linking again moves it to the new chat.</p>
+  {% else %}
+    <p><span class="bad">Not linked.</span></p>
+  {% endif %}
+  {% if telegram_link %}
+    <div class="note">Open this link in Telegram and press Start (valid {{ link_minutes }} minutes, works once):<br>
+      <a class="link" href="{{ telegram_link }}">{{ telegram_link }}</a></div>
+  {% endif %}
+  {% if link_error %}<div class="note error">{{ link_error }}</div>{% endif %}
+  <form method="post" action="/telegram/link">
+    <input type="hidden" name="form" value="{{ form }}">
+    <button type="submit">Link Telegram</button>
+  </form>
+</section>
+
+<section>
+  <h2>LinkedIn</h2>
+  <p class="muted">Not set up. Whether to keep LinkedIn posting is decided at Milestone 11.</p>
+</section>
+{% endblock %}

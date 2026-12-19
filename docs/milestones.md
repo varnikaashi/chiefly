@@ -208,3 +208,55 @@ finishes the job on start-up without ever sending twice.
 - **Left for later.** The hourly expiry job comes with the other scheduled jobs in Milestone 8 (for
   now `/pending` and Approve expire old cards). Gmail's own message IDs are checked when real
   sending arrives in Milestone 7.
+
+## Milestone 6: Dashboard login, Telegram linking, Connect Google (19 Dec 2026)
+
+**What was built.** Chiefly now has a small dashboard website, open only on your own computer. You
+log in with a one-time code. Its Connections page connects your Google account on Google's own
+sign-in page, shows which account is connected and the date the connection stops working, and has
+Disconnect. A "Link Telegram" button makes the same one-time link as the command from Milestone 4.
+Real Google versions of the mailbox, calendar and task list now exist next to the fake ones. One
+setting (`PROVIDER_MODE`) switches Chiefly between them. For now they can only read.
+
+**Why it was built this way.**
+
+- **Read-only first.** Chiefly asks Google for three permissions, all read-only: Gmail, Calendar
+  events and Tasks. Anything that would change the account (labels, drafts, blocks, tasks,
+  sending) answers with a clear sentence until Milestone 7 adds those permissions. If any box is
+  left unticked, nothing is stored and the access is handed back to Google at once.
+- **The key to your account is locked.** Google gives Chiefly a long-lived "refresh token".
+  - It is stored only encrypted (Fernet, from the `cryptography` package); the key lives only in
+    `.env`, so a copy of the database alone is useless.
+  - It is decrypted only in memory, at the moment Google is called.
+  - Disconnect revokes it with Google, so it stops working everywhere, then deletes it.
+  - A test checks that the token's text never appears in the database, the logs or the audit log.
+- **The sign-in can't be hijacked.**
+  - The visit to Google carries a random "state" and a PKCE secret, kept in a signed cookie that
+    expires after 10 minutes. A forged or late return from Google is refused.
+  - Dashboard buttons carry a hidden form token, so another website can't press them for you.
+  - The session cookie can't be read by scripts, and the database keeps only its fingerprint.
+- **Login codes can't be guessed.**
+  - 6 digits, valid 10 minutes, 5 wrong tries, at most 3 codes per 15 minutes.
+  - They are stored only as a keyed fingerprint.
+  - An unknown address gets the same page but no code, so the page never reveals who the owner is.
+  - In development the code appears in the dashboard's window; how to deliver it for real is
+    decided at Milestone 12.
+- **Google's 7-day limit is visible.** A Google project in "Testing" status gets sign-ins that
+  expire after 7 days. The dashboard shows the date. When Google refuses the sign-in, the
+  connection is marked expired and the agent says "reconnect on the dashboard" instead of failing
+  mysteriously. The reminder a day before arrives with the scheduled jobs in Milestone 8.
+- **Every Google problem becomes a sentence.** Not connected, expired, a permission missing, an
+  API not switched on, Google busy (retried with growing waits first), network down: each reaches
+  the model as one plain sentence it can pass on. No email text or token is ever in the message.
+- **The same safety rules on real email.**
+  - Gmail's search is used, but each search word is quoted, so a word can't act as a Gmail
+    command.
+  - Chiefly checks Gmail's answer again: nothing older than 30 days, nothing with a private label.
+  - Attachments are listed by name and never downloaded.
+  - HTML-only emails are turned into plain text without loading anything.
+- **Calendar details that matter for real calendars.** Events marked "free" (like birthdays) and
+  events you declined don't hide free slots. "Focus time" and "Out of office" count as "no
+  meetings" blocks. Repeating events are expanded into their single occurrences.
+- **Tested without the internet.** Google's own client library is used in the tests, with only the
+  network replaced by a stand-in that answers like Google. So the tests check the real requests,
+  for example that a search asks Gmail for "after: 30 days ago" and quotes each word.

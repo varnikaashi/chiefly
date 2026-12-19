@@ -183,7 +183,75 @@ only things that work differently from what the documents describe.
 - *Why:* Telegram's size limit. You still see every word before you approve.
 - *My choice.*
 
+## Milestone 6: Dashboard login, Telegram linking button, Connect Google
+
+**23. With real Google, "private changes" also wait for Milestone 7.**
+- *Documents:* labelling an email, a private calendar block and adding or completing a task are
+  automatic (level 3). The build prompt also says to ask for read-only scopes first.
+- *Chiefly:* with `PROVIDER_MODE=google`, those tools answer "Chiefly can only read your Google
+  account for now". They work as before with the fake world.
+- *Why:* they need write permissions, which arrive with the send/compose scopes in Milestone 7.
+- *My choice* (a consequence of read-only first).
+
+**24. Connecting needs all three permissions.**
+- *Documents:* not mentioned.
+- *Chiefly:* if you untick any box on Google's page, nothing is stored and the half-made access
+  is given back to Google at once.
+- *Why:* a half-working connection would fail later with confusing errors.
+- *My choice.*
+
+**25. The pinned development date is ignored with real Google.**
+- *Documents:* `FIXED_TODAY` is "development only".
+- *Chiefly:* with `PROVIDER_MODE=google` the real date is used even if `FIXED_TODAY` is set. The
+  Google connection's expiry date always uses the real date.
+- *Why:* with a pinned 3 Dec date, "the last 30 days" would hide all of your real recent email.
+- *My choice.*
+
+**26. Calendar events marked "free", and events you declined, don't block free slots.**
+- *Spec:* `find_free_slots` respects working hours and "no meetings" blocks.
+- *Chiefly:* a birthday marked "free" in Google Calendar, or a meeting you declined, no longer
+  hides free time. They are still listed.
+- *Why:* otherwise an all-day birthday would block the whole day.
+- *My choice.*
+
+**27. What counts as a "no meetings" block in Google Calendar.**
+- *Documents:* not defined for real calendars.
+- *Chiefly:* Google's "Focus time" and "Out of office" events, and any event whose title contains
+  "no meetings".
+- *My choice.*
+
+**28. Gmail search uses Gmail's own search, then double-checks.**
+- *Documents:* `search_emails(query, days_back ≤ 30, label?)`.
+- *Chiefly:*
+  - Each word is quoted, so words like "in:trash" can't act as Gmail search commands.
+  - After Gmail answers, Chiefly checks again that nothing is older than 30 days or carries a
+    private label (R12).
+  - Word matching follows Gmail's rules, so it can differ slightly from the fake mailbox.
+- *My choice.*
+
+**29. The connection records which Google account it is.**
+- *Documents:* `connections` has no such column.
+- *Chiefly:* migration 0006 adds `account_email`, shown as "Connected as ..." on the dashboard.
+  It is read using the read-only Gmail permission.
+- *My choice.*
+
+**30. Disconnect when Google can't be reached.**
+- *Spec:* Disconnect deletes the token and revokes it with Google.
+- *Chiefly:* if Google can't be reached, the token is still deleted here. The dashboard tells you
+  to remove Chiefly at myaccount.google.com/permissions to be sure.
+- *My choice.*
+
+**31. Extra dashboard limits.**
+- *Chiefly:* at most 3 login codes per address per 15 minutes; a login lasts 24 hours; every
+  button needs a hidden form token.
+- *Why:* they stop guessing and stop other websites pressing the buttons for you.
+- *My choice.*
+
 ## Known gaps against the targets (not design changes)
+
+- **A meeting proposed on real Google can't go out yet.** With `PROVIDER_MODE=google`, Approve on a
+  meeting card ends in "Failed: invitations ... not switched on yet (Milestone 7)". Nothing is
+  sent.
 
 - **Response time.** The spec's target is under 5 seconds (median). On the Gemini free tier
   answers take about 6–10 seconds.

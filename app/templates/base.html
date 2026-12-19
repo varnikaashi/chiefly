@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Chiefly{% endblock %}</title>
+  <style>
+    :root { color-scheme: light dark; --line: #8884; --muted: #777; --accent: #2f6fde; --bad: #c0392b; --good: #1e8449; }
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line); margin-bottom: 1.5rem; }
+    h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+    h2 { font-size: 1.1rem; margin: 0 0 .25rem; }
+    section { border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+    .muted { color: var(--muted); font-size: .9rem; }
+    .note { border-left: 4px solid var(--accent); padding: .5rem .75rem; margin-bottom: 1rem; background: #2f6fde14; }
+    .error { border-left-color: var(--bad); background: #c0392b14; }
+    .ok { color: var(--good); font-weight: 600; }
+    .bad { color: var(--bad); font-weight: 600; }
+    form.inline { display: inline; }
+    button, .button { font: inherit; padding: .4rem .9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; text-decoration: none; display: inline-block; }
+    button.secondary { background: transparent; color: var(--accent); }
+    input { font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px; width: 100%; box-sizing: border-box; margin: .25rem 0 .75rem; }
+    code, .link { word-break: break-all; }
+    ul { margin: .25rem 0; padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  {% block body %}{% endblock %}
+</body>
+</html>

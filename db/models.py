@@ -158,11 +158,13 @@ class Connection(Base):
     owner_id: Mapped[int] = owner_column()
     provider: Mapped[str] = mapped_column(String(20))
     scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
-    # Fernet ciphertext (integrations/crypto.py, Milestone 6); never the plain token.
+    # Fernet ciphertext (integrations/crypto.py); never the plain token.
     encrypted_refresh_token: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime | None] = timestamp(nullable=True)
     status: Mapped[str] = mapped_column(String(20), server_default="active")
     connected_at: Mapped[datetime] = timestamp(default_now=True)
+    # The signed-in account ("Connected as ..." on the dashboard). Migration 0006.
+    account_email: Mapped[str | None] = mapped_column(String(254))
 
 
 class LoginCode(Base):

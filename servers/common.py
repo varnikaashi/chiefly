@@ -32,6 +32,7 @@ from starlette.responses import JSONResponse
 from core import clock
 from db.models import AuditLog, Owner
 from db.session import run
+from integrations.errors import ProviderError
 
 # --- Inputs ---------------------------------------------------------------------
 
@@ -114,6 +115,9 @@ class ChieflyMCP(MCPServer):
         except ToolError as error:
             if isinstance(error.__cause__, ValidationError):
                 raise ToolError(_explain(error.__cause__, self._argument_help)) from None
+            if isinstance(error.__cause__, ProviderError):
+                # Google not connected, a permission missing, Google busy...: its sentence.
+                raise ToolError(str(error.__cause__)) from None
             raise
 
 

@@ -1,7 +1,7 @@
 """The calendar interface: everything Chiefly may do with a calendar, and nothing more.
 
-Implemented by FakeCalendar (integrations/fake_calendar.py) and, from
-Milestone 6, GoogleCalendar.
+Implemented by FakeCalendar (integrations/fake_calendar.py) and GoogleCalendar
+(integrations/google_calendar.py).
 
 What is deliberately missing (rule R8):
 - No delete or move methods at all, so no bug can remove or shift a meeting.
@@ -26,6 +26,9 @@ class CalendarEvent:
     blocks_meetings: bool = False  # e.g. the owner's "no meetings" block
     created_by_chiefly: bool = False
     recurring_event_id: str | None = None  # shared by every occurrence of a repeating event
+    # False for time that doesn't block meetings: an event marked "free" (e.g. a
+    # birthday) or one the owner declined. Free-slot search skips these.
+    busy: bool = True
 
 
 class CalendarProvider(Protocol):
