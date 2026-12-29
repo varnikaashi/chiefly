@@ -198,18 +198,28 @@ Use the Google account you want Chiefly to read (a separate test account is safe
    - tick the agreement, then **Create**.
 4. **Google Auth platform > Audience**: under **Test users** click **Add users**, add the Gmail
    address Chiefly will read, then **Save**. The publishing status stays **Testing**.
-5. **Google Auth platform > Clients > Create Client**:
+5. *(Optional)* **Google Auth platform > Data Access > Add or remove scopes**. Chiefly asks for
+   its scopes when you sign in, so you can skip this step. Listing them here just records them
+   on the project. Under **Manually add scopes**, paste these three lines, click
+   **Add to table**, then **Update** and **Save**:
+   ```
+   https://www.googleapis.com/auth/gmail.readonly
+   https://www.googleapis.com/auth/calendar.events.readonly
+   https://www.googleapis.com/auth/tasks.readonly
+   ```
+   Add only these three, all read-only (Gmail, Calendar events, Tasks).
+6. **Google Auth platform > Clients > Create Client**:
    - Application type **Web application**, name `Chiefly dashboard`;
    - under **Authorized redirect URIs** click **Add URI** and enter exactly
      `http://localhost:8000/google/callback`;
    - **Create**.
-6. Copy the **Client ID** and **Client secret** from the window that appears (copy the secret
+7. Copy the **Client ID** and **Client secret** from the window that appears (copy the secret
    straight away). Put them in `.env`:
    ```
    GOOGLE_CLIENT_ID=paste-the-client-id
    GOOGLE_CLIENT_SECRET=paste-the-client-secret
    ```
-7. Restart the dashboard. Click **Connect Google**, sign in, and tick every box. Google will
+8. Restart the dashboard. Click **Connect Google**, sign in, and tick every box. Google will
    warn that the app isn't verified: click **Continue**, as it is your own app.
 
 Chiefly asks only to **read** (Gmail, Calendar events, Tasks). The refresh token is stored
